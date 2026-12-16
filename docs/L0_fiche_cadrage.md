@@ -7,8 +7,8 @@ Echeance : dimanche 20/12/2026, 20 h (heure du Cameroun)
 | Membre | Role | Compte GitHub |
 |---|---|---|
 | ELOUNDOU MBANG Ferdinand Michel | Chef de projet, architecte, administrateur BD | Ferdinand-Michel |
-| YANETI MONGLO Habib Joseph | Couche metier, portage Oracle, client leger | a completer |
-| GNONGO SOCK Murphy Analka | Power BI, recette fonctionnelle | a completer |
+| YANETI MONGLO Habib Joseph | Couche metier, portage Oracle, client leger | yanetihabib5002-eng |
+| GNONGO SOCK Murphy Analka | Power BI, recette fonctionnelle | sockplateforme-afk |
 
 Adjoint : a designer
 
