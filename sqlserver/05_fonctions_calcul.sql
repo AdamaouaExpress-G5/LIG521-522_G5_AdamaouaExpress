@@ -43,3 +43,34 @@ BEGIN
     RETURN ROUND(@prix_paye * @taux, 0);
 END;
 GO
+
+/* ---------------------------------------------------------------------
+   metier.fn_frais_magasinage
+   Règle   : RG09 - magasinage de 200 FCFA par jour après 5 jours
+             (les 5 premiers jours après l'arrivée sont gratuits)
+   Test    : T09 (retrait à J+9 -> 4 jours payants x 200 = 800 FCFA)
+   Entrées : date d'arrivée du colis à l'agence, date du retrait
+   Sortie  : frais en FCFA ; 0 si le retrait a lieu dans les 5 jours ;
+             NULL si une entrée manque
+   --------------------------------------------------------------------- */
+CREATE OR ALTER FUNCTION metier.fn_frais_magasinage
+(
+    @date_arrivee  DATE,
+    @date_retrait  DATE
+)
+RETURNS INT
+AS
+BEGIN
+    IF @date_arrivee IS NULL OR @date_retrait IS NULL
+        RETURN NULL;
+
+    DECLARE @jours_gratuits INT = 5;
+    DECLARE @frais_par_jour INT = 200;
+    DECLARE @jours_en_agence INT = DATEDIFF(DAY, @date_arrivee, @date_retrait);
+
+    IF @jours_en_agence <= @jours_gratuits
+        RETURN 0;
+
+    RETURN (@jours_en_agence - @jours_gratuits) * @frais_par_jour;
+END;
+GO
