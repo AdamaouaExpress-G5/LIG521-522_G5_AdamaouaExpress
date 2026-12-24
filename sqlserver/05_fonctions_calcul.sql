@@ -1,10 +1,13 @@
 /* =====================================================================
    Fichier    : sqlserver/05_fonctions_calcul.sql
    Auteur     : YANETI MONGLO Habib Joseph (membre 2, couche métier)
-   Contenu    : fonctions de calcul qui ne lisent aucune table
-   Prérequis  : le schéma metier existe (script de création du chef)
+   Contenu    : fonctions de calcul de la couche métier
+   Prérequis  : 01_creer_base.sql, 02_creer_schemas.sql, 03_creer_tables.sql
    Relançable : oui (CREATE OR ALTER)
+   Montants   : INT en FCFA, comme dans le script 03
    ===================================================================== */
+USE AdamaouaExpress;
+GO
 
 /* ---------------------------------------------------------------------
    metier.fn_montant_rembourse
@@ -19,11 +22,11 @@
    --------------------------------------------------------------------- */
 CREATE OR ALTER FUNCTION metier.fn_montant_rembourse
 (
-    @prix_paye        DECIMAL(12, 0),
+    @prix_paye        INT,
     @date_depart      DATETIME2(0),
     @date_annulation  DATETIME2(0)
 )
-RETURNS DECIMAL(12, 0)
+RETURNS INT
 AS
 BEGIN
     IF @prix_paye IS NULL OR @date_depart IS NULL OR @date_annulation IS NULL
@@ -40,7 +43,7 @@ BEGIN
     ELSE                                 -- moins de 2 h, ou départ déjà passé
         SET @taux = 0.00;
 
-    RETURN ROUND(@prix_paye * @taux, 0);
+    RETURN CAST(ROUND(@prix_paye * @taux, 0) AS INT);
 END;
 GO
 
