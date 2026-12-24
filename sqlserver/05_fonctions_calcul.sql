@@ -77,3 +77,40 @@ BEGIN
     RETURN (@jours_en_agence - @jours_gratuits) * @frais_par_jour;
 END;
 GO
+
+/* ---------------------------------------------------------------------
+   metier.fn_prix_billet
+   Règle   : RG03 - prix selon la ligne et la classe, grille en vigueur
+             à la date du départ (ref.TARIF_LIGNE, date_fin incluse,
+             date_fin NULL = tarif toujours en vigueur)
+   Test    : T01 (siège 14 vendu 5 000 FCFA sur Ngaoundéré-Garoua, classique,
+             avant la hausse de 500 FCFA du 01/07/2026)
+   Entrées : ligne, classe (CLASSIQUE ou VIP), date et heure du départ
+   Sortie  : prix en FCFA ; NULL si aucun tarif ne couvre cette date
+             (p_vendre_billet refusera alors la vente)
+   --------------------------------------------------------------------- */
+CREATE OR ALTER FUNCTION metier.fn_prix_billet
+(
+    @id_ligne     INT,
+    @classe       VARCHAR(10),
+    @date_depart  DATETIME2(0)
+)
+RETURNS INT
+AS
+BEGIN
+    -- Le tarif dépend du jour du départ, pas de l'heure
+    DECLARE @jour DATE = CAST(@date_depart AS DATE);
+    DECLARE @prix INT;
+
+    -- Si deux périodes se chevauchaient par erreur, on prend la plus récente
+    SELECT TOP (1) @prix = t.prix
+    FROM ref.TARIF_LIGNE AS t
+    WHERE t.id_ligne   = @id_ligne
+      AND t.classe     = @classe
+      AND t.date_debut <= @jour
+      AND (t.date_fin IS NULL OR t.date_fin >= @jour)
+    ORDER BY t.date_debut DESC;
+
+    RETURN @prix;
+END;
+GO
