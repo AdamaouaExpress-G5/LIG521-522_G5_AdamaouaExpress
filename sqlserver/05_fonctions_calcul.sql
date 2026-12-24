@@ -1,10 +1,13 @@
 /* =====================================================================
    Fichier    : sqlserver/05_fonctions_calcul.sql
    Auteur     : YANETI MONGLO Habib Joseph (membre 2, couche métier)
-   Contenu    : fonctions de calcul qui ne lisent aucune table
-   Prérequis  : le schéma metier existe (script de création du chef)
+   Contenu    : fonctions de calcul de la couche métier
+   Prérequis  : 01_creer_base.sql, 02_creer_schemas.sql, 03_creer_tables.sql
    Relançable : oui (CREATE OR ALTER)
+   Montants   : INT en FCFA, comme dans le script 03
    ===================================================================== */
+USE AdamaouaExpress;
+GO
 
 /* ---------------------------------------------------------------------
    metier.fn_montant_rembourse
@@ -19,11 +22,11 @@
    --------------------------------------------------------------------- */
 CREATE OR ALTER FUNCTION metier.fn_montant_rembourse
 (
-    @prix_paye        DECIMAL(12, 0),
+    @prix_paye        INT,
     @date_depart      DATETIME2(0),
     @date_annulation  DATETIME2(0)
 )
-RETURNS DECIMAL(12, 0)
+RETURNS INT
 AS
 BEGIN
     IF @prix_paye IS NULL OR @date_depart IS NULL OR @date_annulation IS NULL
@@ -40,7 +43,7 @@ BEGIN
     ELSE                                 -- moins de 2 h, ou départ déjà passé
         SET @taux = 0.00;
 
-    RETURN ROUND(@prix_paye * @taux, 0);
+    RETURN CAST(ROUND(@prix_paye * @taux, 0) AS INT);
 END;
 GO
 
@@ -72,5 +75,93 @@ BEGIN
         RETURN 0;
 
     RETURN (@jours_en_agence - @jours_gratuits) * @frais_par_jour;
+END;
+GO
+
+/* ---------------------------------------------------------------------
+   metier.fn_prix_billet
+   Règle   : RG03 - prix selon la ligne et la classe, grille en vigueur
+             à la date du départ (ref.TARIF_LIGNE, date_fin incluse,
+             date_fin NULL = tarif toujours en vigueur)
+   Test    : T01 (siège 14 vendu 5 000 FCFA sur Ngaoundéré-Garoua, classique,
+             avant la hausse de 500 FCFA du 01/07/2026)
+   Entrées : ligne, classe (CLASSIQUE ou VIP), date et heure du départ
+   Sortie  : prix en FCFA ; NULL si aucun tarif ne couvre cette date
+             (p_vendre_billet refusera alors la vente)
+   --------------------------------------------------------------------- */
+CREATE OR ALTER FUNCTION metier.fn_prix_billet
+(
+    @id_ligne     INT,
+    @classe       VARCHAR(10),
+    @date_depart  DATETIME2(0)
+)
+RETURNS INT
+AS
+BEGIN
+    -- Le tarif dépend du jour du départ, pas de l'heure
+    DECLARE @jour DATE = CAST(@date_depart AS DATE);
+    DECLARE @prix INT;
+
+    -- Si deux périodes se chevauchaient par erreur, on prend la plus récente
+    SELECT TOP (1) @prix = t.prix
+    FROM ref.TARIF_LIGNE AS t
+    WHERE t.id_ligne   = @id_ligne
+      AND t.classe     = @classe
+      AND t.date_debut <= @jour
+      AND (t.date_fin IS NULL OR t.date_fin >= @jour)
+    ORDER BY t.date_debut DESC;
+
+    RETURN @prix;
+END;
+GO
+
+/* ---------------------------------------------------------------------
+   metier.fn_sieges_libres
+   Règle   : RG02 - billets <= places ; un billet ANNULE libère son siège
+             (même convention que l'index uqx_billet_siege_depart)
+             Places par classe (H07) : sièges 1 à nb_places_vip en VIP,
+             le reste en classique.
+   Tests   : T01, T02 (sert à p_vendre_billet et au plan des sièges)
+   Entrées : départ ; classe (CLASSIQUE, VIP, ou NULL pour toutes les places)
+   Sortie  : nombre de sièges encore libres ; NULL si le départ
+             ou la classe n'existe pas
+   --------------------------------------------------------------------- */
+CREATE OR ALTER FUNCTION metier.fn_sieges_libres
+(
+    @id_depart  INT,
+    @classe     VARCHAR(10)
+)
+RETURNS INT
+AS
+BEGIN
+    IF @classe IS NOT NULL AND @classe NOT IN ('CLASSIQUE', 'VIP')
+        RETURN NULL;
+
+    DECLARE @places INT;
+
+    -- Capacité du car affecté au départ, pour la classe demandée
+    SELECT @places = CASE @classe
+                         WHEN 'VIP'       THEN c.nb_places_vip
+                         WHEN 'CLASSIQUE' THEN c.nb_places - c.nb_places_vip
+                         ELSE c.nb_places
+                     END
+    FROM ops.DEPART AS d
+    JOIN ref.CAR    AS c ON c.id_car = d.id_car
+    WHERE d.id_depart = @id_depart;
+
+    IF @places IS NULL      -- départ inconnu
+        RETURN NULL;
+
+    -- Sièges occupés : tous les billets sauf les annulés
+    DECLARE @occupes INT =
+    (
+        SELECT COUNT(*)
+        FROM ops.BILLET AS b
+        WHERE b.id_depart = @id_depart
+          AND b.statut   <> 'ANNULE'
+          AND (@classe IS NULL OR b.classe = @classe)
+    );
+
+    RETURN @places - @occupes;
 END;
 GO
