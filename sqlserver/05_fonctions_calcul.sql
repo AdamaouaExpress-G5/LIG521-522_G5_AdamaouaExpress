@@ -114,3 +114,54 @@ BEGIN
     RETURN @prix;
 END;
 GO
+
+/* ---------------------------------------------------------------------
+   metier.fn_sieges_libres
+   Règle   : RG02 - billets <= places ; un billet ANNULE libère son siège
+             (même convention que l'index uqx_billet_siege_depart)
+             Places par classe (H07) : sièges 1 à nb_places_vip en VIP,
+             le reste en classique.
+   Tests   : T01, T02 (sert à p_vendre_billet et au plan des sièges)
+   Entrées : départ ; classe (CLASSIQUE, VIP, ou NULL pour toutes les places)
+   Sortie  : nombre de sièges encore libres ; NULL si le départ
+             ou la classe n'existe pas
+   --------------------------------------------------------------------- */
+CREATE OR ALTER FUNCTION metier.fn_sieges_libres
+(
+    @id_depart  INT,
+    @classe     VARCHAR(10)
+)
+RETURNS INT
+AS
+BEGIN
+    IF @classe IS NOT NULL AND @classe NOT IN ('CLASSIQUE', 'VIP')
+        RETURN NULL;
+
+    DECLARE @places INT;
+
+    -- Capacité du car affecté au départ, pour la classe demandée
+    SELECT @places = CASE @classe
+                         WHEN 'VIP'       THEN c.nb_places_vip
+                         WHEN 'CLASSIQUE' THEN c.nb_places - c.nb_places_vip
+                         ELSE c.nb_places
+                     END
+    FROM ops.DEPART AS d
+    JOIN ref.CAR    AS c ON c.id_car = d.id_car
+    WHERE d.id_depart = @id_depart;
+
+    IF @places IS NULL      -- départ inconnu
+        RETURN NULL;
+
+    -- Sièges occupés : tous les billets sauf les annulés
+    DECLARE @occupes INT =
+    (
+        SELECT COUNT(*)
+        FROM ops.BILLET AS b
+        WHERE b.id_depart = @id_depart
+          AND b.statut   <> 'ANNULE'
+          AND (@classe IS NULL OR b.classe = @classe)
+    );
+
+    RETURN @places - @occupes;
+END;
+GO
