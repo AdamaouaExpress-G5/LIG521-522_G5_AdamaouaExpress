@@ -2,7 +2,8 @@
    Fichier    : sqlserver/06_procedures.sql
    Auteur     : YANETI MONGLO Habib Joseph (membre 2, couche métier)
    Contenu    : procédures de la couche métier
-   Prérequis  : 01_creer_base.sql, 02_creer_schemas.sql, 03_creer_tables.sql
+   Prérequis  : 01_creer_base.sql, 02_creer_schemas.sql, 03_creer_tables.sql,
+                05_fonctions_calcul.sql (fn_prix_billet)
    Relançable : oui (CREATE OR ALTER)
    Erreurs    : codes normalisés 50001 à 50009 ; chaque refus est annulé
                 (ROLLBACK) puis noté dans ops.JOURNAL_AUDIT (RG10)
@@ -138,6 +139,197 @@ BEGIN
                     CONCAT(N'car=', @id_car, N';chauffeur=', @id_chauffeur), ERROR_NUMBER(), ERROR_MESSAGE());
 
         THROW;      -- renvoie l'erreur d'origine (50003...) à l'application
+    END CATCH;
+END;
+GO
+
+/* ---------------------------------------------------------------------
+   metier.p_vendre_billet
+   Règles  : RG02 - un siège existe dans le car (1 à nb_places) et n'est
+                    vendu qu'une fois par départ ; un billet annulé libère
+                    son siège ;
+             RG03 - prix selon la ligne et la classe, grille en vigueur à
+                    la date du départ (metier.fn_prix_billet) ; la classe
+                    vient du siège : 1 à nb_places_vip en VIP (H07) ;
+             RG04 - vente fermée 15 min avant le départ, ou départ clos
+                    ou annulé ;
+             RG10 - refus : ROLLBACK puis journalisation avec motif.
+   Tests   : T01 (siège 14 -> billet VALIDE à 5 000 et encaissement),
+             T02 (même siège revendu -> 50002), T03 (H-10 min -> 50001)
+   Entrées : départ, siège, passager (nom, prénom, téléphone), canal de
+             vente, agence (obligatoire au guichet), mode de paiement.
+             @date_vente : vide = maintenant. Une autre date (passée)
+             n'est acceptée que d'un db_owner : elle sert au jeu d'essai
+             et aux tests, jamais au guichet, qui ne peut pas antidater.
+   Sorties : @id_billet, @num_billet, @prix
+   Erreurs : 50001 (vente fermée, départ inconnu, clos ou sans tarif),
+             50002 (siège inexistant ou déjà vendu),
+             50000 (paramètre invalide : non journalisé, ce n'est pas un
+             refus de règle de gestion)
+   --------------------------------------------------------------------- */
+CREATE OR ALTER PROCEDURE metier.p_vendre_billet
+    @id_depart        INT,
+    @num_siege        SMALLINT,
+    @nom              NVARCHAR(60),
+    @prenom           NVARCHAR(60)  = NULL,
+    @telephone        VARCHAR(20),
+    @canal_vente      VARCHAR(10)   = 'GUICHET',
+    @id_agence_vente  INT           = NULL,
+    @mode_paiement    VARCHAR(15)   = 'ESPECES',
+    @date_vente       DATETIME2(0)  = NULL,
+    @id_billet        INT           = NULL OUTPUT,
+    @num_billet       VARCHAR(20)   = NULL OUTPUT,
+    @prix             INT           = NULL OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @fermeture_min      INT = 15;      -- RG04
+    DECLARE @maintenant         DATETIME2(0) = SYSDATETIME();
+    DECLARE @id_ligne           INT;
+    DECLARE @statut_depart      VARCHAR(10);
+    DECLARE @date_heure_depart  DATETIME2(0);
+    DECLARE @nb_places          SMALLINT;
+    DECLARE @nb_places_vip      SMALLINT;
+    DECLARE @classe             VARCHAR(10);
+    DECLARE @id_passager        INT;
+    DECLARE @rang               INT;
+    DECLARE @motif              NVARCHAR(400);
+
+    SET @id_billet = NULL;
+    SET @num_billet = NULL;
+    SET @prix = NULL;
+
+    BEGIN TRY
+        /* 0. Paramètres (50000, pas journalisé) */
+        IF @date_vente IS NOT NULL AND IS_ROLEMEMBER('db_owner') <> 1
+            THROW 50000, N'Date de vente imposée : réservée au jeu d''essai et aux tests (db_owner).', 1;
+        IF @date_vente > @maintenant
+            THROW 50000, N'Date de vente dans le futur : refusée.', 1;
+        SET @date_vente = ISNULL(@date_vente, @maintenant);
+
+        IF NULLIF(LTRIM(RTRIM(@nom)), N'') IS NULL OR NULLIF(LTRIM(RTRIM(@telephone)), '') IS NULL
+            THROW 50000, N'Passager : le nom et le téléphone sont obligatoires.', 1;
+        IF @canal_vente IS NULL OR @canal_vente NOT IN ('GUICHET', 'WEB', 'ANDROID')
+            THROW 50000, N'Canal de vente inconnu (GUICHET, WEB ou ANDROID).', 1;
+        IF @canal_vente = 'GUICHET' AND @id_agence_vente IS NULL
+            THROW 50000, N'Vente au guichet : l''agence est obligatoire.', 1;
+
+        BEGIN TRANSACTION;
+
+        /* 1. Le départ, verrouillé jusqu'au COMMIT : personne ne le clôture
+              pendant la vente */
+        SELECT @id_ligne          = d.id_ligne,
+               @statut_depart     = d.statut,
+               @date_heure_depart = d.date_heure_depart,
+               @nb_places         = c.nb_places,
+               @nb_places_vip     = c.nb_places_vip
+        FROM ops.DEPART AS d WITH (UPDLOCK, HOLDLOCK)
+        JOIN ref.CAR    AS c ON c.id_car = d.id_car
+        WHERE d.id_depart = @id_depart;
+
+        IF @id_ligne IS NULL
+        BEGIN
+            SET @motif = CONCAT(N'Vente refusée : le départ ', @id_depart, N' n''existe pas.');
+            THROW 50001, @motif, 1;
+        END;
+
+        /* 2. RG04 : départ encore ouvert, et pas à moins de 15 min */
+        IF @statut_depart <> 'PROGRAMME'
+        BEGIN
+            SET @motif = CONCAT(N'Vente refusée : le départ ', @id_depart, N' est ', @statut_depart, N'.');
+            THROW 50001, @motif, 1;
+        END;
+
+        IF @date_vente >= DATEADD(MINUTE, -@fermeture_min, @date_heure_depart)
+        BEGIN
+            SET @motif = CONCAT(N'Vente fermée : le départ ', @id_depart, N' part le ',
+                                FORMAT(@date_heure_depart, 'dd/MM/yyyy HH:mm'),
+                                N', la vente ferme ', @fermeture_min, N' min avant.');
+            THROW 50001, @motif, 1;
+        END;
+
+        /* 3. RG02 : le siège existe dans ce car et il est libre */
+        IF @num_siege IS NULL OR @num_siege < 1 OR @num_siege > @nb_places
+        BEGIN
+            SET @motif = CONCAT(N'Siège ', @num_siege, N' inexistant : le car a ', @nb_places, N' places.');
+            THROW 50002, @motif, 1;
+        END;
+
+        IF EXISTS (SELECT 1 FROM ops.BILLET WITH (UPDLOCK, HOLDLOCK)
+                   WHERE id_depart = @id_depart AND num_siege = @num_siege AND statut <> 'ANNULE')
+        BEGIN
+            SET @motif = CONCAT(N'Siège ', @num_siege, N' déjà vendu sur le départ ', @id_depart, N'.');
+            THROW 50002, @motif, 1;
+        END;
+
+        /* 4. RG03 : la classe vient du siège, le prix de la grille du jour
+              du départ */
+        SET @classe = CASE WHEN @num_siege <= @nb_places_vip THEN 'VIP' ELSE 'CLASSIQUE' END;
+        SET @prix = metier.fn_prix_billet(@id_ligne, @classe, @date_heure_depart);
+
+        IF @prix IS NULL
+        BEGIN
+            SET @motif = CONCAT(N'Vente refusée : aucun tarif ', @classe, N' en vigueur le ',
+                                FORMAT(@date_heure_depart, 'dd/MM/yyyy'), N' pour la ligne ', @id_ligne, N'.');
+            THROW 50001, @motif, 1;
+        END;
+
+        /* 5. Le passager : réutilisé s'il est déjà connu (même nom, même
+              téléphone), sinon créé */
+        SELECT TOP (1) @id_passager = id_passager
+        FROM ops.PASSAGER
+        WHERE telephone = @telephone AND nom = @nom
+        ORDER BY id_passager;
+
+        IF @id_passager IS NULL
+        BEGIN
+            INSERT INTO ops.PASSAGER (nom, prenom, telephone)
+            VALUES (@nom, @prenom, @telephone);
+            SET @id_passager = SCOPE_IDENTITY();
+        END;
+
+        /* 6. Numéro du billet : B + départ + siège + rang de vente du siège.
+              Exemple : B000123-14-1, puis B000123-14-2 si le siège est revendu
+              après une annulation. Unique grâce aux verrous pris plus haut. */
+        SELECT @rang = COUNT(*) + 1
+        FROM ops.BILLET
+        WHERE id_depart = @id_depart AND num_siege = @num_siege;
+
+        SET @num_billet = CONCAT('B', FORMAT(@id_depart, '000000'), '-',
+                                 FORMAT(@num_siege, '00'), '-', @rang);
+
+        /* 7. Le billet, puis son encaissement : tout ou rien */
+        INSERT INTO ops.BILLET (num_billet, id_depart, id_passager, num_siege, classe, prix,
+                                canal_vente, id_agence_vente, date_vente)
+        VALUES (@num_billet, @id_depart, @id_passager, @num_siege, @classe, @prix,
+                @canal_vente, @id_agence_vente, @date_vente);
+
+        SET @id_billet = SCOPE_IDENTITY();
+
+        INSERT INTO ops.ENCAISSEMENT (id_agence, type_operation, montant, mode_paiement,
+                                      id_billet, date_encaissement)
+        VALUES (CASE WHEN @canal_vente = 'GUICHET' THEN @id_agence_vente END,
+                'VENTE_BILLET', @prix, @mode_paiement, @id_billet, @date_vente);
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+
+        SET @id_billet = NULL;
+        SET @num_billet = NULL;
+        SET @prix = NULL;
+
+        -- RG10 : trace du refus, après le ROLLBACK pour qu'elle reste
+        IF ERROR_NUMBER() BETWEEN 50001 AND 50009
+            INSERT INTO ops.JOURNAL_AUDIT (type_evenement, objet, cle_concernee, code_erreur, motif)
+            VALUES ('REJET', N'metier.p_vendre_billet',
+                    CONCAT(N'depart=', @id_depart, N';siege=', @num_siege), ERROR_NUMBER(), ERROR_MESSAGE());
+
+        THROW;
     END CATCH;
 END;
 GO
