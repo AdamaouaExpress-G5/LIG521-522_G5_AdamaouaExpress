@@ -333,3 +333,137 @@ BEGIN
     END CATCH;
 END;
 GO
+
+/* ---------------------------------------------------------------------
+   metier.p_annuler_billet
+   Règles  : RG05 - remboursement de 80 % (plus de 24 h avant le départ),
+                    50 % (de 2 h à 24 h) ou 0 % (moins de 2 h), calculé
+                    par metier.fn_montant_rembourse ;
+             RG11 - un billet ne se corrige pas : on l'annule, et son siège
+                    redevient libre pour une nouvelle vente ;
+             RG10 - refus : ROLLBACK puis journalisation avec motif.
+   Test    : T05 (annulations à 30 h, 10 h, 1 h -> 80 %, 50 %, 0 %)
+   Entrées : numéro du billet ; agence qui rembourse (vide = agence de
+             vente du billet, vide aussi pour le web et Android) ; mode
+             de paiement du remboursement.
+             @date_annulation : vide = maintenant. Une autre date (passée)
+             n'est acceptée que d'un db_owner, pour le jeu d'essai.
+   Sortie  : @montant_rembourse
+   Erreurs : 50008 (billet inconnu, déjà annulé, embarqué ou absent ;
+                    départ clos, annulé ou déjà parti),
+             50000 (paramètre invalide, non journalisé)
+   Encaissement : une ligne REMBOURSEMENT au montant négatif (H12),
+                  seulement si le remboursement n'est pas nul.
+   --------------------------------------------------------------------- */
+CREATE OR ALTER PROCEDURE metier.p_annuler_billet
+    @num_billet         VARCHAR(20),
+    @id_agence          INT           = NULL,
+    @mode_paiement      VARCHAR(15)   = 'ESPECES',
+    @date_annulation    DATETIME2(0)  = NULL,
+    @montant_rembourse  INT           = NULL OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @maintenant         DATETIME2(0) = SYSDATETIME();
+    DECLARE @id_billet          INT;
+    DECLARE @statut_billet      VARCHAR(10);
+    DECLARE @prix               INT;
+    DECLARE @date_vente         DATETIME2(0);
+    DECLARE @canal_vente        VARCHAR(10);
+    DECLARE @id_agence_vente    INT;
+    DECLARE @statut_depart      VARCHAR(10);
+    DECLARE @date_heure_depart  DATETIME2(0);
+    DECLARE @motif              NVARCHAR(400);
+
+    SET @montant_rembourse = NULL;
+
+    BEGIN TRY
+        /* 0. Paramètres (50000, pas journalisé) */
+        IF @date_annulation IS NOT NULL AND IS_ROLEMEMBER('db_owner') <> 1
+            THROW 50000, N'Date d''annulation imposée : réservée au jeu d''essai et aux tests (db_owner).', 1;
+        IF @date_annulation > @maintenant
+            THROW 50000, N'Date d''annulation dans le futur : refusée.', 1;
+        SET @date_annulation = ISNULL(@date_annulation, @maintenant);
+
+        BEGIN TRANSACTION;
+
+        /* 1. Le billet et son départ, verrouillés jusqu'au COMMIT : deux
+              guichets ne peuvent pas rembourser deux fois le même billet */
+        SELECT @id_billet         = b.id_billet,
+               @statut_billet     = b.statut,
+               @prix              = b.prix,
+               @date_vente        = b.date_vente,
+               @canal_vente       = b.canal_vente,
+               @id_agence_vente   = b.id_agence_vente,
+               @statut_depart     = d.statut,
+               @date_heure_depart = d.date_heure_depart
+        FROM ops.BILLET AS b WITH (UPDLOCK, HOLDLOCK)
+        JOIN ops.DEPART AS d WITH (UPDLOCK, HOLDLOCK) ON d.id_depart = b.id_depart
+        WHERE b.num_billet = @num_billet;
+
+        IF @id_billet IS NULL
+        BEGIN
+            SET @motif = CONCAT(N'Annulation refusée : le billet ', @num_billet, N' n''existe pas.');
+            THROW 50008, @motif, 1;
+        END;
+
+        /* 2. Seul un billet VALIDE s'annule, avant le départ */
+        IF @statut_billet <> 'VALIDE'
+        BEGIN
+            SET @motif = CONCAT(N'Annulation refusée : le billet ', @num_billet, N' est ', @statut_billet, N'.');
+            THROW 50008, @motif, 1;
+        END;
+
+        IF @statut_depart <> 'PROGRAMME'
+        BEGIN
+            SET @motif = CONCAT(N'Annulation refusée : le départ du billet ', @num_billet, N' est ', @statut_depart, N'.');
+            THROW 50008, @motif, 1;
+        END;
+
+        IF @date_annulation >= @date_heure_depart
+        BEGIN
+            SET @motif = CONCAT(N'Annulation refusée : le départ du billet ', @num_billet, N' a eu lieu le ',
+                                FORMAT(@date_heure_depart, 'dd/MM/yyyy HH:mm'), N'.');
+            THROW 50008, @motif, 1;
+        END;
+
+        IF @date_annulation < @date_vente
+            THROW 50000, N'Date d''annulation antérieure à la vente du billet : refusée.', 1;
+
+        /* 3. RG05 : le montant vient de la fonction, jamais du guichet */
+        SET @montant_rembourse = metier.fn_montant_rembourse(@prix, @date_heure_depart, @date_annulation);
+
+        /* 4. Le billet passe à ANNULE : son siège redevient libre (RG02) */
+        UPDATE ops.BILLET
+        SET statut            = 'ANNULE',
+            date_annulation   = @date_annulation,
+            montant_rembourse = @montant_rembourse
+        WHERE id_billet = @id_billet;
+
+        /* 5. La sortie de caisse, en négatif (H12), si on rend de l'argent */
+        IF @montant_rembourse > 0
+            INSERT INTO ops.ENCAISSEMENT (id_agence, type_operation, montant, mode_paiement,
+                                          id_billet, date_encaissement)
+            VALUES (CASE WHEN @canal_vente = 'GUICHET' THEN ISNULL(@id_agence, @id_agence_vente) ELSE @id_agence END,
+                    'REMBOURSEMENT', -@montant_rembourse, @mode_paiement, @id_billet, @date_annulation);
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+
+        SET @montant_rembourse = NULL;
+
+        -- RG10 : trace du refus, après le ROLLBACK pour qu'elle reste
+        IF ERROR_NUMBER() BETWEEN 50001 AND 50009
+            INSERT INTO ops.JOURNAL_AUDIT (type_evenement, objet, cle_concernee, code_erreur, motif)
+            VALUES ('REJET', N'metier.p_annuler_billet',
+                    CONCAT(N'billet=', @num_billet), ERROR_NUMBER(), ERROR_MESSAGE());
+
+        THROW;
+    END CATCH;
+END;
+GO
