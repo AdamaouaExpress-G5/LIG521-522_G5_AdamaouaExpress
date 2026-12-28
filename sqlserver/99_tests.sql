@@ -2,8 +2,8 @@
    Fichier    : sqlserver/99_tests.sql
    Auteur     : YANETI MONGLO Habib Joseph (membre 2, couche métier)
    Contenu    : tests de recette de la couche métier
-                T01 à T05 ; T06 à T11 en L2
-   Prérequis  : scripts 01 à 06, dont 04_charger_referentiels.sql
+                T01 à T06 et T08 ; T07, T09 à T11 en L2
+   Prérequis  : scripts 01 à 07, dont 04_charger_referentiels.sql
                 (ligne NGA-GAR à 5 000 FCFA avant le 01/07/2026)
    Lancement  : en db_owner (les tests imposent des dates de vente et
                 d'annulation passées)
@@ -296,6 +296,66 @@ BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
 INSERT INTO #resultat VALUES ('T05', N'Siège 15 revendu après annulation',
        ISNULL(@num, CONCAT(N'erreur ', @err)), CONCAT(N'B', FORMAT(@depart_30h, '000000'), N'-15-2'),
        CASE WHEN @num = CONCAT('B', FORMAT(@depart_30h, '000000'), '-15-2') THEN 1 ELSE 0 END);
+GO
+
+/* =====================================================================
+   T06 - Colis de 12 kg, valeur 100 000 : 7 000 FCFA
+   Ngaoundéré-Yaoundé, tranche 5-20 kg à 5 000 + 2 % de 100 000 = 2 000.
+   Le test complet (enregistrement du colis) viendra avec
+   p_enregistrer_colis ; ici, le calcul de metier.fn_tarif_colis.
+   ===================================================================== */
+DECLARE @ligne_yde INT = (SELECT id_ligne FROM ref.LIGNE WHERE code_ligne = 'NGA-YDE');
+DECLARE @jour DATE = CAST(SYSDATETIME() AS DATE);
+DECLARE @t INT;
+
+SET @t = metier.fn_tarif_colis(@ligne_yde, 12, 100000, @jour);
+INSERT INTO #resultat VALUES ('T06', N'Colis de 12 kg, valeur 100 000, Ngaoundéré-Yaoundé',
+       ISNULL(CAST(@t AS NVARCHAR(20)), N'NULL'), N'7000', CASE WHEN @t = 7000 THEN 1 ELSE 0 END);
+
+SET @t = metier.fn_tarif_colis(@ligne_yde, 5, 0, @jour);
+INSERT INTO #resultat VALUES ('T06', N'Colis de 5 kg pile, sans valeur : tranche 0-5 kg',
+       ISNULL(CAST(@t AS NVARCHAR(20)), N'NULL'), N'2500', CASE WHEN @t = 2500 THEN 1 ELSE 0 END);
+
+SET @t = metier.fn_tarif_colis(@ligne_yde, 50.5, 0, @jour);
+INSERT INTO #resultat VALUES ('T06', N'Colis de 50,5 kg : au-delà de 50 kg',
+       ISNULL(CAST(@t AS NVARCHAR(20)), N'NULL'), N'NULL', CASE WHEN @t IS NULL THEN 1 ELSE 0 END);
+GO
+
+/* =====================================================================
+   T08 - UPDATE direct sur BILLET : 50009
+   Sur le billet T01 de ce lancement : un UPDATE du prix, un UPDATE du
+   statut et un DELETE, faits hors des procédures, sont tous refusés.
+   ===================================================================== */
+DECLARE @id_billet INT = (SELECT MAX(b.id_billet) FROM ops.BILLET AS b
+                          JOIN ops.PASSAGER AS p ON p.id_passager = b.id_passager
+                          WHERE p.nom = N'ESSAI' AND p.telephone = '600000001');
+DECLARE @err INT, @avant NVARCHAR(100), @apres NVARCHAR(100);
+SET @avant = (SELECT CONCAT(statut, N' ', prix) FROM ops.BILLET WHERE id_billet = @id_billet);
+
+SET @err = 0;
+BEGIN TRY UPDATE ops.BILLET SET prix = 0 WHERE id_billet = @id_billet; END TRY
+BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('T08', N'UPDATE direct du prix d''un billet',
+       CONCAT(N'erreur ', @err), N'erreur 50009', CASE WHEN @err = 50009 THEN 1 ELSE 0 END);
+
+SET @err = 0;
+BEGIN TRY
+    UPDATE ops.BILLET SET statut = 'ANNULE', date_annulation = SYSDATETIME(), montant_rembourse = 0
+    WHERE id_billet = @id_billet;
+END TRY
+BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('T08', N'UPDATE direct du statut (annulation sans procédure)',
+       CONCAT(N'erreur ', @err), N'erreur 50009', CASE WHEN @err = 50009 THEN 1 ELSE 0 END);
+
+SET @err = 0;
+BEGIN TRY DELETE FROM ops.BILLET WHERE id_billet = @id_billet; END TRY
+BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('T08', N'DELETE direct d''un billet',
+       CONCAT(N'erreur ', @err), N'erreur 50009', CASE WHEN @err = 50009 THEN 1 ELSE 0 END);
+
+SET @apres = (SELECT CONCAT(statut, N' ', prix) FROM ops.BILLET WHERE id_billet = @id_billet);
+INSERT INTO #resultat VALUES ('T08', N'Billet inchangé après les trois refus',
+       ISNULL(@apres, N'supprimé'), @avant, CASE WHEN @apres = @avant THEN 1 ELSE 0 END);
 GO
 
 /* ---------------------------------------------------------------------
