@@ -435,12 +435,18 @@ BEGIN
         /* 3. RG05 : le montant vient de la fonction, jamais du guichet */
         SET @montant_rembourse = metier.fn_montant_rembourse(@prix, @date_heure_depart, @date_annulation);
 
-        /* 4. Le billet passe à ANNULE : son siège redevient libre (RG02) */
+        /* 4. Le billet passe à ANNULE : son siège redevient libre (RG02).
+              La marque de session autorise cette seule modification auprès
+              de ops.trg_billet_immuable (RG11, script 07). */
+        EXEC sys.sp_set_session_context @key = N'metier.billet', @value = 1;
+
         UPDATE ops.BILLET
         SET statut            = 'ANNULE',
             date_annulation   = @date_annulation,
             montant_rembourse = @montant_rembourse
         WHERE id_billet = @id_billet;
+
+        EXEC sys.sp_set_session_context @key = N'metier.billet', @value = NULL;
 
         /* 5. La sortie de caisse, en négatif (H12), si on rend de l'argent */
         IF @montant_rembourse > 0
@@ -456,6 +462,7 @@ BEGIN
             ROLLBACK TRANSACTION;
 
         SET @montant_rembourse = NULL;
+        EXEC sys.sp_set_session_context @key = N'metier.billet', @value = NULL;
 
         -- RG10 : trace du refus, après le ROLLBACK pour qu'elle reste
         IF ERROR_NUMBER() BETWEEN 50001 AND 50009
