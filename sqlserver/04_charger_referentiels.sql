@@ -11,8 +11,12 @@
                dans l'audit des tarifs et des cars (RG17).
    ---------------------------------------------------------------------
    Contenu : 8 villes, 8 agences, 8 lignes et leurs arrêts, 7 cars,
-             6 chauffeurs, grille billets historisée (+500 FCFA au
-             01/07/2026), grille colis en 3 tranches de poids.
+             6 chauffeurs, grille billets historisée (depuis le 01/12/2024,
+             +500 FCFA au 01/07/2026), grille colis en 3 tranches de poids.
+             Le cahier des charges compte 6 agences, 18 cars et
+             26 chauffeurs : ce script ne charge que ce qu'il faut aux
+             tests ; le volume complet viendra du générateur de L2
+             (à confirmer en groupe).
    Sert aux tests :
      T01 siège 14 en CLASSIQUE sur Ngaoundéré-Garoua : 5 000 FCFA pour un
          départ avant le 01/07/2026, 5 500 FCFA à partir du 01/07/2026
@@ -24,16 +28,16 @@
          arrêt de cette ligne
    Hypothèses de ce script (à confirmer avec la grille du cahier des
    charges, voir docs/MCD_MLD_L1.md) :
-     H14 Les 8 lignes : les 3 lignes citées par la grille
-         (Ngaoundéré-Garoua, Ngaoundéré-Yaoundé, Yaoundé-Douala) et
-         5 lignes au départ du réseau de l'Adamaoua. Distances et durées
-         approchées par la route.
-     H15 Seuls deux montants viennent des tests : billet Ngaoundéré-Garoua
-         CLASSIQUE à 5 000 (T01) et forfait colis 5-20 kg sur
-         Ngaoundéré-Yaoundé à 5 000 (T06). Les autres prix sont à
-         remplacer par ceux de la grille officielle.
-     H16 La hausse de 500 FCFA du 01/07/2026 vaut pour les deux classes ;
-         la grille colis ne change pas à cette date.
+     H14 Les 8 lignes : 5 lignes tarifées par la grille du cahier des
+         charges (Ngaoundéré-Garoua, Ngaoundéré-Yaoundé, Garoua-Maroua,
+         Yaoundé-Douala, Ngaoundéré-Meiganga) et 3 lignes ajoutées par
+         hypothèse, prix compris : Ngaoundéré-Maroua, Ngaoundéré-Bertoua,
+         Ngaoundéré-Tibati. Durées et arrêts intermédiaires approchés.
+     H15 Prix et distances des 5 lignes tarifées alignés sur la grille du
+         cahier des charges (section VI), relue par Murphy sur la PR #12.
+     H16 La grille démarre le 01/12/2024, début du jeu d'essai. La hausse
+         de 500 FCFA du 01/07/2026 vaut pour les deux classes ; la grille
+         colis ne change pas à cette date.
      H17 4 sièges par rangée et rangées 1 à 3 en VIP (RG03) : 12 places
          VIP par grand car (H07), aucune sur le minibus de 30 places.
    Téléphones laissés à NULL : pas de numéro inventé qui pourrait exister.
@@ -51,7 +55,7 @@ BEGIN TRANSACTION;
 
 /* ---------------------------------------------------------------------
    1. VILLES
-   --------------------------------------------------------------------- */
+   -------------------------------------------------------------------- */
 INSERT INTO ref.VILLE (nom_ville, region)
 SELECT v.nom_ville, v.region
 FROM (VALUES
@@ -94,9 +98,9 @@ FROM (VALUES
     ('NGA-GAR', N'Ngaoundéré-Garoua',   N'Ngaoundéré', N'Garoua',  290,  300),
     ('NGA-MAR', N'Ngaoundéré-Maroua',   N'Ngaoundéré', N'Maroua',  500,  540),
     ('GAR-MAR', N'Garoua-Maroua',       N'Garoua',     N'Maroua',  210,  210),
-    ('NGA-YDE', N'Ngaoundéré-Yaoundé',  N'Ngaoundéré', N'Yaoundé', 810,  840),
+    ('NGA-YDE', N'Ngaoundéré-Yaoundé',  N'Ngaoundéré', N'Yaoundé', 600,  660),
     ('NGA-BER', N'Ngaoundéré-Bertoua',  N'Ngaoundéré', N'Bertoua', 460,  480),
-    ('NGA-MEI', N'Ngaoundéré-Meiganga', N'Ngaoundéré', N'Meiganga',160,  180),
+    ('NGA-MEI', N'Ngaoundéré-Meiganga', N'Ngaoundéré', N'Meiganga',150,  180),
     ('NGA-TIB', N'Ngaoundéré-Tibati',   N'Ngaoundéré', N'Tibati',  230,  270),
     ('YDE-DLA', N'Yaoundé-Douala',      N'Yaoundé',    N'Douala',  240,  240)
 ) AS l (code_ligne, libelle, ville_depart, ville_arrivee, distance_km, duree_prevue_min)
@@ -114,10 +118,9 @@ FROM (VALUES
     ('NGA-GAR', N'Ngaoundéré', 1,   0), ('NGA-GAR', N'Garoua',   2, 290),
     ('NGA-MAR', N'Ngaoundéré', 1,   0), ('NGA-MAR', N'Garoua',   2, 290), ('NGA-MAR', N'Maroua',  3, 500),
     ('GAR-MAR', N'Garoua',     1,   0), ('GAR-MAR', N'Maroua',   2, 210),
-    ('NGA-YDE', N'Ngaoundéré', 1,   0), ('NGA-YDE', N'Meiganga', 2, 160),
-    ('NGA-YDE', N'Bertoua',    3, 460), ('NGA-YDE', N'Yaoundé',  4, 810),
-    ('NGA-BER', N'Ngaoundéré', 1,   0), ('NGA-BER', N'Meiganga', 2, 160), ('NGA-BER', N'Bertoua', 3, 460),
-    ('NGA-MEI', N'Ngaoundéré', 1,   0), ('NGA-MEI', N'Meiganga', 2, 160),
+    ('NGA-YDE', N'Ngaoundéré', 1,   0), ('NGA-YDE', N'Tibati',   2, 230), ('NGA-YDE', N'Yaoundé', 3, 600),
+    ('NGA-BER', N'Ngaoundéré', 1,   0), ('NGA-BER', N'Meiganga', 2, 150), ('NGA-BER', N'Bertoua', 3, 460),
+    ('NGA-MEI', N'Ngaoundéré', 1,   0), ('NGA-MEI', N'Meiganga', 2, 150),
     ('NGA-TIB', N'Ngaoundéré', 1,   0), ('NGA-TIB', N'Tibati',   2, 230),
     ('YDE-DLA', N'Yaoundé',    1,   0), ('YDE-DLA', N'Douala',   2, 240)
 ) AS r (code_ligne, nom_ville, ordre, km)
@@ -171,10 +174,11 @@ WHERE NOT EXISTS (SELECT 1 FROM ref.CHAUFFEUR AS x WHERE x.matricule = ch.matric
 
 /* ---------------------------------------------------------------------
    7. GRILLE BILLETS (RG03), historisée
-      Période 1 : du 01/01/2026 au 30/06/2026 (date_fin incluse)
+      Période 1 : du 01/12/2024 au 30/06/2026 (date_fin incluse)
       Période 2 : à partir du 01/07/2026, +500 FCFA (date_fin NULL)
       Les deux périodes se suivent sans trou ni chevauchement.
-      Montant sûr : NGA-GAR CLASSIQUE = 5 000 (T01). Le reste : H15.
+      Grille du cahier des charges pour les 5 lignes tarifées (H15) ;
+      NGA-MAR, NGA-BER et NGA-TIB : prix supposés (H14).
    --------------------------------------------------------------------- */
 DECLARE @hausse INT = 500;
 
@@ -182,18 +186,18 @@ DECLARE @hausse INT = 500;
     SELECT * FROM (VALUES
         ('NGA-GAR',  5000,  7000),
         ('NGA-MAR',  8000, 11000),
-        ('GAR-MAR',  4000,  5500),
-        ('NGA-YDE', 12000, 16000),
+        ('GAR-MAR',  4000,  6000),
+        ('NGA-YDE', 10000, 15000),
         ('NGA-BER',  7500, 10000),
-        ('NGA-MEI',  3000,  4000),
+        ('NGA-MEI',  3000,  4500),
         ('NGA-TIB',  4000,  5500),
-        ('YDE-DLA',  4000,  6000)
+        ('YDE-DLA',  4000,  6500)
     ) AS g (code_ligne, prix_classique, prix_vip)
 ),
 tarifs (code_ligne, classe, prix, date_debut, date_fin) AS (
-    SELECT code_ligne, 'CLASSIQUE', prix_classique,           CAST('2026-01-01' AS DATE), CAST('2026-06-30' AS DATE) FROM grille
+    SELECT code_ligne, 'CLASSIQUE', prix_classique,           CAST('2024-12-01' AS DATE), CAST('2026-06-30' AS DATE) FROM grille
     UNION ALL
-    SELECT code_ligne, 'VIP',       prix_vip,                 CAST('2026-01-01' AS DATE), CAST('2026-06-30' AS DATE) FROM grille
+    SELECT code_ligne, 'VIP',       prix_vip,                 CAST('2024-12-01' AS DATE), CAST('2026-06-30' AS DATE) FROM grille
     UNION ALL
     SELECT code_ligne, 'CLASSIQUE', prix_classique + @hausse, CAST('2026-07-01' AS DATE), CAST(NULL AS DATE)         FROM grille
     UNION ALL
@@ -210,19 +214,20 @@ WHERE NOT EXISTS (SELECT 1 FROM ref.TARIF_LIGNE AS x
 /* ---------------------------------------------------------------------
    8. GRILLE COLIS (RG06), par ligne et tranche de poids
       Tranches : 0-5, 5-20, 20-50 kg (minimum exclu, maximum inclus).
-      Valable depuis le 01/01/2026, sans date de fin (H16).
-      Montant sûr : NGA-YDE 5-20 kg = 5 000 (T06). Le reste : H15.
+      Valable depuis le 01/12/2024, sans date de fin (H16).
+      Grille du cahier des charges pour les 5 lignes tarifées (H15) ;
+      NGA-MAR, NGA-BER et NGA-TIB : forfaits supposés (H14).
    --------------------------------------------------------------------- */
 ;WITH grille (code_ligne, f_0_5, f_5_20, f_20_50) AS (
     SELECT * FROM (VALUES
         ('NGA-GAR', 1500, 3000, 6000),
         ('NGA-MAR', 2000, 4000, 7500),
         ('GAR-MAR', 1500, 2500, 5000),
-        ('NGA-YDE', 2500, 5000, 9000),
+        ('NGA-YDE', 2500, 5000, 10000),
         ('NGA-BER', 2000, 4000, 7500),
         ('NGA-MEI', 1000, 2000, 4000),
         ('NGA-TIB', 1000, 2500, 4500),
-        ('YDE-DLA', 1500, 3000, 5500)
+        ('YDE-DLA', 1500, 3000, 6000)
     ) AS g (code_ligne, f_0_5, f_5_20, f_20_50)
 ),
 tranches (code_ligne, poids_min_kg, poids_max_kg, forfait) AS (
@@ -233,12 +238,12 @@ tranches (code_ligne, poids_min_kg, poids_max_kg, forfait) AS (
     SELECT code_ligne, CAST(20 AS DECIMAL(5,2)), CAST(50 AS DECIMAL(5,2)), f_20_50 FROM grille
 )
 INSERT INTO ref.TARIF_COLIS (id_ligne, poids_min_kg, poids_max_kg, forfait, date_debut, date_fin)
-SELECT li.id_ligne, t.poids_min_kg, t.poids_max_kg, t.forfait, CAST('2026-01-01' AS DATE), NULL
+SELECT li.id_ligne, t.poids_min_kg, t.poids_max_kg, t.forfait, CAST('2024-12-01' AS DATE), NULL
 FROM tranches AS t
 JOIN ref.LIGNE AS li ON li.code_ligne = t.code_ligne
 WHERE NOT EXISTS (SELECT 1 FROM ref.TARIF_COLIS AS x
                   WHERE x.id_ligne = li.id_ligne AND x.poids_min_kg = t.poids_min_kg
-                    AND x.date_debut = CAST('2026-01-01' AS DATE));
+                    AND x.date_debut = CAST('2024-12-01' AS DATE));
 
 COMMIT TRANSACTION;
 GO
@@ -261,6 +266,14 @@ DECLARE @prix_t01_apres INT = (
     SELECT t.prix FROM ref.TARIF_LIGNE AS t JOIN ref.LIGNE AS l ON l.id_ligne = t.id_ligne
     WHERE l.code_ligne = 'NGA-GAR' AND t.classe = 'CLASSIQUE'
       AND t.date_debut <= '2026-07-01' AND (t.date_fin IS NULL OR t.date_fin >= '2026-07-01'));
+
+-- Jeu d'essai : un tarif existe dès le 01/12/2024 pour chaque ligne et chaque classe
+DECLARE @lignes_sans_tarif_debut INT = (
+    SELECT COUNT(*) FROM ref.LIGNE AS l CROSS JOIN (VALUES ('CLASSIQUE'), ('VIP')) AS c (classe)
+    WHERE NOT EXISTS (SELECT 1 FROM ref.TARIF_LIGNE AS t
+                      WHERE t.id_ligne = l.id_ligne AND t.classe = c.classe
+                        AND t.date_debut <= '2024-12-01'
+                        AND (t.date_fin IS NULL OR t.date_fin >= '2024-12-01')));
 
 -- T06 : forfait de la tranche d'un colis de 12 kg sur Ngaoundéré-Yaoundé
 DECLARE @forfait_t06 INT = (
@@ -287,6 +300,7 @@ DECLARE @chevauchements INT = (
 IF @nb_villes < 8 OR @nb_lignes < 8 OR @nb_cars_dispo < 2 OR @nb_chauffeurs < 2
    OR ISNULL(@prix_t01_avant, 0) <> 5000 OR ISNULL(@prix_t01_apres, 0) <> 5500
    OR ISNULL(@forfait_t06, 0) <> 5000 OR @maroua_sur_nga_yde <> 0 OR @chevauchements <> 0
+   OR @lignes_sans_tarif_debut <> 0
     THROW 50000, N'04 - Contrôle des référentiels en échec : voir les comptes ci-dessous.', 1;
 
 DECLARE @nb_agences INT    = (SELECT COUNT(*) FROM ref.AGENCE),
