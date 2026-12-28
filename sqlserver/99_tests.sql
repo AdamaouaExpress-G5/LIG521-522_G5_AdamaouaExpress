@@ -2,10 +2,11 @@
    Fichier    : sqlserver/99_tests.sql
    Auteur     : YANETI MONGLO Habib Joseph (membre 2, couche métier)
    Contenu    : tests de recette de la couche métier
-                T01 à T04 (revue technique du 29/12) ; T05 à T11 en L2
+                T01 à T05 ; T06 à T11 en L2
    Prérequis  : scripts 01 à 06, dont 04_charger_referentiels.sql
                 (ligne NGA-GAR à 5 000 FCFA avant le 01/07/2026)
-   Lancement  : en db_owner (les tests imposent une date de vente passée)
+   Lancement  : en db_owner (les tests imposent des dates de vente et
+                d'annulation passées)
    Relançable : oui. Chaque lancement crée ses propres départs, sur un car
                 et un chauffeur libres à l'heure choisie ; rien n'est
                 supprimé (un billet est immuable, RG11).
@@ -211,6 +212,90 @@ BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
 
 INSERT INTO #resultat VALUES ('T04', N'Chauffeur reprogrammé 5 h après son arrivée',
        CONCAT(N'erreur ', @err), N'erreur 50003', CASE WHEN @err = 50003 THEN 1 ELSE 0 END);
+GO
+
+/* =====================================================================
+   T05 - Annulations à 30 h, 10 h, 1 h : 80 %, 50 %, 0 %
+   Un départ de mai 2026 (billet à 5 000). On vend les sièges 15, 16 et
+   17 une semaine avant, puis on les annule 30 h, 10 h et 1 h avant le
+   départ (dates imposées, d'où le lancement en db_owner).
+   Chaque lancement prend le jour suivant (02/05, 03/05...).
+   ===================================================================== */
+DECLARE @ligne INT = (SELECT id_ligne FROM ref.LIGNE WHERE code_ligne = 'NGA-GAR');
+DECLARE @agence INT = (SELECT id_agence FROM ref.AGENCE WHERE code_agence = 'AG-NGA');
+DECLARE @cas TABLE (ordre INT, heures INT, taux DECIMAL(3,2));
+INSERT INTO @cas VALUES (1, 30, 0.80), (2, 10, 0.50), (3, 1, 0.00);
+
+DECLARE @ordre INT = 1, @heures INT, @taux DECIMAL(3,2), @heure DATETIME2(0);
+DECLARE @date_vente DATETIME2(0), @date_annulation DATETIME2(0), @siege SMALLINT;
+DECLARE @car INT, @chauffeur INT, @depart INT, @depart_30h INT;
+DECLARE @num VARCHAR(20), @num_30h VARCHAR(20), @prix INT, @rembourse INT, @err INT, @n INT;
+
+SET @n = (SELECT COUNT(*) FROM ops.BILLET AS b JOIN ops.PASSAGER AS p ON p.id_passager = b.id_passager
+          WHERE p.nom = N'ESSAI' AND p.telephone = '600000005') / 3;
+SET @heure = DATEADD(DAY, @n % 25, CAST('2026-05-02 07:00' AS DATETIME2(0)));
+SET @date_vente = DATEADD(DAY, -7, @heure);
+EXEC #trouver_car_chauffeur @ligne, @heure, @car OUTPUT, @chauffeur OUTPUT;
+EXEC metier.p_programmer_depart @id_ligne = @ligne, @id_car = @car, @id_chauffeur = @chauffeur,
+     @date_heure_depart = @heure, @id_depart = @depart OUTPUT;
+SET @depart_30h = @depart;
+
+WHILE @ordre <= 3
+BEGIN
+    SELECT @heures = heures, @taux = taux FROM @cas WHERE ordre = @ordre;
+    SET @siege = 14 + @ordre;
+    SET @num = NULL; SET @rembourse = NULL;
+    EXEC metier.p_vendre_billet @id_depart = @depart, @num_siege = @siege,
+         @nom = N'ESSAI', @prenom = N'T05', @telephone = '600000005',
+         @canal_vente = 'GUICHET', @id_agence_vente = @agence, @date_vente = @date_vente,
+         @num_billet = @num OUTPUT, @prix = @prix OUTPUT;
+
+    SET @err = 0;
+    SET @date_annulation = DATEADD(HOUR, -@heures, @heure);
+    BEGIN TRY
+        EXEC metier.p_annuler_billet @num_billet = @num, @date_annulation = @date_annulation,
+             @montant_rembourse = @rembourse OUTPUT;
+    END TRY
+    BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+
+    INSERT INTO #resultat VALUES ('T05', CONCAT(N'Annulation ', @heures, N' h avant (', CAST(@taux * 100 AS INT), N' % de ', @prix, N')'),
+           ISNULL(CAST(@rembourse AS NVARCHAR(20)), CONCAT(N'erreur ', @err)),
+           CAST(CAST(ROUND(@prix * @taux, 0) AS INT) AS NVARCHAR(20)),
+           CASE WHEN @rembourse = CAST(ROUND(@prix * @taux, 0) AS INT) THEN 1 ELSE 0 END);
+
+    SET @n = (SELECT ISNULL(SUM(montant), 0) FROM ops.ENCAISSEMENT
+              WHERE type_operation = 'REMBOURSEMENT'
+                AND id_billet = (SELECT id_billet FROM ops.BILLET WHERE num_billet = @num));
+    INSERT INTO #resultat VALUES ('T05', CONCAT(N'Sortie de caisse ', @heures, N' h avant'),
+           CAST(@n AS NVARCHAR(20)), CAST(-CAST(ROUND(@prix * @taux, 0) AS INT) AS NVARCHAR(20)),
+           CASE WHEN @n = -CAST(ROUND(@prix * @taux, 0) AS INT) THEN 1 ELSE 0 END);
+
+    IF @ordre = 1 SET @num_30h = @num;
+    SET @ordre += 1;
+END;
+
+/* Le billet annulé ne s'annule pas deux fois (50008) */
+SET @err = 0;
+SET @date_annulation = DATEADD(HOUR, -20, @heure);
+BEGIN TRY
+    EXEC metier.p_annuler_billet @num_billet = @num_30h, @date_annulation = @date_annulation;
+END TRY
+BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('T05', N'Deuxième annulation du même billet',
+       CONCAT(N'erreur ', @err), N'erreur 50008', CASE WHEN @err = 50008 THEN 1 ELSE 0 END);
+
+/* Le siège annulé redevient libre : on le revend */
+SET @err = 0; SET @num = NULL;
+BEGIN TRY
+    EXEC metier.p_vendre_billet @id_depart = @depart_30h, @num_siege = 15,
+         @nom = N'ESSAI', @prenom = N'T05 revente', @telephone = '600000006',
+         @canal_vente = 'GUICHET', @id_agence_vente = @agence, @date_vente = @date_annulation,
+         @num_billet = @num OUTPUT;
+END TRY
+BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('T05', N'Siège 15 revendu après annulation',
+       ISNULL(@num, CONCAT(N'erreur ', @err)), CONCAT(N'B', FORMAT(@depart_30h, '000000'), N'-15-2'),
+       CASE WHEN @num = CONCAT('B', FORMAT(@depart_30h, '000000'), '-15-2') THEN 1 ELSE 0 END);
 GO
 
 /* ---------------------------------------------------------------------
