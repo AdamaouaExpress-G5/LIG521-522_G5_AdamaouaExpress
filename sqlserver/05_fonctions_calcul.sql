@@ -165,3 +165,51 @@ BEGIN
     RETURN @places - @occupes;
 END;
 GO
+
+/* ---------------------------------------------------------------------
+   metier.fn_tarif_colis
+   Règle   : RG06 - prix d'un colis = forfait de la tranche de poids de la
+                    ligne (grille en vigueur le jour du dépôt)
+                    + 2 % de la valeur déclarée ; 50 kg au maximum.
+             Tranches 0-5, 5-20 et 20-50 kg : minimum exclu, maximum
+             inclus (un colis de 5 kg est dans la tranche 0-5).
+   Test    : T06 (colis de 12 kg, valeur 100 000, Ngaoundéré-Yaoundé
+             -> 5 000 + 2 000 = 7 000 FCFA)
+   Entrées : ligne, poids en kg, valeur déclarée en FCFA, date du dépôt
+   Sortie  : montant en FCFA, arrondi au franc ;
+             NULL si le poids est hors de 0 à 50 kg ou sans tarif (la
+             procédure d'enregistrement refusera alors le colis, 50004)
+   --------------------------------------------------------------------- */
+CREATE OR ALTER FUNCTION metier.fn_tarif_colis
+(
+    @id_ligne         INT,
+    @poids_kg         DECIMAL(5,2),
+    @valeur_declaree  INT,
+    @date_depot       DATE
+)
+RETURNS INT
+AS
+BEGIN
+    DECLARE @taux_valeur  DECIMAL(4,2) = 0.02;
+    DECLARE @poids_max    DECIMAL(5,2) = 50;
+    DECLARE @forfait      INT;
+
+    IF @poids_kg IS NULL OR @poids_kg <= 0 OR @poids_kg > @poids_max
+       OR @valeur_declaree IS NULL OR @valeur_declaree < 0 OR @date_depot IS NULL
+        RETURN NULL;
+
+    SELECT TOP (1) @forfait = t.forfait
+    FROM ref.TARIF_COLIS AS t
+    WHERE t.id_ligne = @id_ligne
+      AND @poids_kg >  t.poids_min_kg
+      AND @poids_kg <= t.poids_max_kg
+      AND t.date_debut <= @date_depot
+      AND (t.date_fin IS NULL OR t.date_fin >= @date_depot)
+    ORDER BY t.date_debut DESC;
+
+    IF @forfait IS NULL
+        RETURN NULL;
+
+    RETURN @forfait + CAST(ROUND(@valeur_declaree * @taux_valeur, 0) AS INT);
+END;
+GO
