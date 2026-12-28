@@ -3,6 +3,7 @@
 Membres : ELOUNDOU MBANG Ferdinand Michel (chef, `Ferdinand-Michel`),
 YANETI MONGLO Habib Joseph (membre 2, couche métier, `yanetihabib5002-eng`),
 GNONGO SOCK Murphy Analka (membre 3, règles, recette et Power BI, `sockplateforme-afk`).
+Adjoint : YANETI MONGLO Habib Joseph.
 
 ## Semaine 1 (16 au 20/12/2026)
 
@@ -35,4 +36,5 @@ GNONGO SOCK Murphy Analka (membre 3, règles, recette et Power BI, `sockplatefor
 | 28/12 | Ferdinand | Script 04 corrigé (prix de la grille, début au 01/12/2024) ; fusion des PR #10 à #13 ; étiquettes L0 et L1 annotées sur les mêmes commits | Conflit de fusion de la PR #13 sur GitHub, réglé en mettant sa branche à jour avec `main` | Ordre de fusion #10, #11, #12, #13 |
 | 28/12 | Murphy | Relecture et approbation des PR #11, #12 et #13 | | |
 | 28/12 | Habib | Relecture et approbation de la PR #12 corrigée ; mise à jour de la branche de la PR #13 avec `main` | | |
+| 28/12 | Ferdinand | Adjoint désigné, inscrit dans le README et la fiche de cadrage | Adjoint désigné après l'échéance interne du 19/12 | Adjoint : Habib ; il fusionne et pose les étiquettes seulement si le chef annonce son absence dans une issue |
 | 28/12 | Ferdinand | Vérification de `main` : installation de zéro des scripts 01 à 06, `99_tests.sql` 9 contrôles OK | | |

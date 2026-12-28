@@ -10,7 +10,7 @@ Echeance : dimanche 20/12/2026, 20 h (heure du Cameroun)
 | YANETI MONGLO Habib Joseph | Couche metier, portage Oracle, client leger | yanetihabib5002-eng |
 | GNONGO SOCK Murphy Analka | Power BI, recette fonctionnelle | sockplateforme-afk |
 
-Adjoint : a designer
+Adjoint : YANETI MONGLO Habib Joseph (designe le 28/12/2026)
 
 ## Planning interne
 
