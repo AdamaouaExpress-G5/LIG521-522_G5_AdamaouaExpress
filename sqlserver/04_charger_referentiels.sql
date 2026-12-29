@@ -10,13 +10,10 @@
                Rien n'est modifié ni supprimé : pas d'écriture parasite
                dans l'audit des tarifs et des cars (RG17).
    ---------------------------------------------------------------------
-   Contenu : 8 villes, 8 agences, 8 lignes et leurs arrêts, 7 cars,
-             6 chauffeurs, grille billets historisée (depuis le 01/12/2024,
-             +500 FCFA au 01/07/2026), grille colis en 3 tranches de poids.
-             Le cahier des charges compte 6 agences, 18 cars et
-             26 chauffeurs : ce script ne charge que ce qu'il faut aux
-             tests ; le volume complet viendra du générateur de L2
-             (à confirmer en groupe).
+   Contenu : 8 villes, 6 agences, 8 lignes et leurs arrêts, 18 cars,
+             26 chauffeurs (comme le cahier des charges), grille billets
+             historisée (depuis le 01/12/2024, +500 FCFA au 01/07/2026),
+             grille colis en 3 tranches de poids.
    Sert aux tests :
      T01 siège 14 en CLASSIQUE sur Ngaoundéré-Garoua : 5 000 FCFA pour un
          départ avant le 01/07/2026, 5 500 FCFA à partir du 01/07/2026
@@ -40,6 +37,9 @@
          colis ne change pas à cette date.
      H17 4 sièges par rangée et rangées 1 à 3 en VIP (RG03) : 12 places
          VIP par grand car (H07), aucune sur le minibus de 30 places.
+     H18 6 agences (cahier des charges) : Ngaoundéré, Garoua, Maroua,
+         Bertoua, Yaoundé, Douala. Meiganga et Tibati sont des arrêts
+         sans agence : un colis ne peut pas y être retiré (RG07, 50004).
    Téléphones laissés à NULL : pas de numéro inventé qui pourrait exister.
    ===================================================================== */
 USE AdamaouaExpress;
@@ -71,14 +71,14 @@ FROM (VALUES
 WHERE NOT EXISTS (SELECT 1 FROM ref.VILLE AS x WHERE x.nom_ville = v.nom_ville);
 
 /* ---------------------------------------------------------------------
-   2. AGENCES (une par ville desservie)
+   2. AGENCES : 6, comme le cahier des charges. Meiganga et Tibati sont
+      des arrêts sans agence (H18) : on n'y vend pas au guichet et on n'y
+      retire pas de colis.
    --------------------------------------------------------------------- */
 INSERT INTO ref.AGENCE (code_agence, nom_agence, id_ville, adresse)
 SELECT a.code_agence, a.nom_agence, vi.id_ville, a.adresse
 FROM (VALUES
     ('AG-NGA', N'Agence de Ngaoundéré (siège)', N'Ngaoundéré', N'Gare routière, Ngaoundéré'),
-    ('AG-MEI', N'Agence de Meiganga',           N'Meiganga',   N'Centre-ville, Meiganga'),
-    ('AG-TIB', N'Agence de Tibati',             N'Tibati',     N'Centre-ville, Tibati'),
     ('AG-GAR', N'Agence de Garoua',             N'Garoua',     N'Gare routière, Garoua'),
     ('AG-MAR', N'Agence de Maroua',             N'Maroua',     N'Gare routière, Maroua'),
     ('AG-BER', N'Agence de Bertoua',            N'Bertoua',    N'Centre-ville, Bertoua'),
@@ -148,7 +148,19 @@ FROM (VALUES
     ('NO-204-BK', N'Yutong',    N'ZK6122H',  70, 12, 1500.00, 'DISPONIBLE',     'AG-GAR', CAST('2022-09-10' AS DATE)),
     ('CE-305-CF', N'King Long', N'XMQ6127',  60, 12, 1200.00, 'DISPONIBLE',     'AG-YDE', CAST('2024-06-01' AS DATE)),
     ('AD-105-AX', N'Toyota',    N'Coaster',  30,  0,  300.00, 'DISPONIBLE',     'AG-NGA', CAST('2021-05-20' AS DATE)),
-    ('AD-106-AX', N'Yutong',    N'ZK6122H',  70, 12, 1500.00, 'EN_MAINTENANCE', 'AG-NGA', CAST('2020-11-02' AS DATE))
+    ('AD-106-AX', N'Yutong',    N'ZK6122H',  70, 12, 1500.00, 'EN_MAINTENANCE', 'AG-NGA', CAST('2020-11-02' AS DATE)),
+    -- 11 cars de plus pour atteindre les 18 du cahier des charges (jeu d'essai)
+    ('AD-107-AX', N'Yutong',    N'ZK6122H',  70, 12, 1500.00, 'DISPONIBLE',     'AG-NGA', CAST('2023-07-01' AS DATE)),
+    ('AD-108-AX', N'Yutong',    N'ZK6122H',  70, 12, 1500.00, 'DISPONIBLE',     'AG-NGA', CAST('2023-07-01' AS DATE)),
+    ('AD-109-AX', N'King Long', N'XMQ6127',  60, 12, 1200.00, 'DISPONIBLE',     'AG-NGA', CAST('2024-02-01' AS DATE)),
+    ('NO-205-BK', N'Yutong',    N'ZK6122H',  70, 12, 1500.00, 'DISPONIBLE',     'AG-GAR', CAST('2023-01-15' AS DATE)),
+    ('NO-206-BK', N'King Long', N'XMQ6127',  60, 12, 1200.00, 'DISPONIBLE',     'AG-GAR', CAST('2024-03-10' AS DATE)),
+    ('EN-401-MR', N'Yutong',    N'ZK6122H',  70, 12, 1500.00, 'DISPONIBLE',     'AG-MAR', CAST('2023-05-20' AS DATE)),
+    ('ES-501-BT', N'King Long', N'XMQ6127',  60, 12, 1200.00, 'DISPONIBLE',     'AG-BER', CAST('2023-09-01' AS DATE)),
+    ('CE-306-CF', N'Yutong',    N'ZK6122H',  70, 12, 1500.00, 'DISPONIBLE',     'AG-YDE', CAST('2022-12-01' AS DATE)),
+    ('CE-307-CF', N'King Long', N'XMQ6127',  60, 12, 1200.00, 'DISPONIBLE',     'AG-YDE', CAST('2024-04-15' AS DATE)),
+    ('LT-601-DL', N'Yutong',    N'ZK6122H',  70, 12, 1500.00, 'DISPONIBLE',     'AG-DLA', CAST('2023-02-01' AS DATE)),
+    ('LT-602-DL', N'Toyota',    N'Coaster',  30,  0,  300.00, 'DISPONIBLE',     'AG-DLA', CAST('2022-06-01' AS DATE))
 ) AS c (immatriculation, marque, modele, nb_places, nb_places_vip,
         capacite_soute_kg, statut, code_agence, date_mise_service)
 JOIN ref.AGENCE AS ag ON ag.code_agence = c.code_agence
@@ -167,7 +179,29 @@ FROM (VALUES
     ('CH-003', N'NGONO',    N'Paul',     'PC-CE-2014-00103', 'AG-YDE', 1),
     ('CH-004', N'HAMADOU',  N'Issa',     'PC-NO-2017-00104', 'AG-GAR', 1),
     ('CH-005', N'MBARGA',   N'Joseph',   'PC-AD-2018-00105', 'AG-NGA', 1),
-    ('CH-006', N'DJIBRILLA', N'Oumarou', 'PC-AD-2012-00106', 'AG-NGA', 0)
+    ('CH-006', N'DJIBRILLA', N'Oumarou', 'PC-AD-2012-00106', 'AG-NGA', 0),
+    -- 20 chauffeurs de plus pour atteindre les 26 du cahier des charges :
+    -- le jeu d'essai fait rouler plus de 12 départs par jour (RG01, 8 h de repos)
+    ('CH-007', N'ALIOUM',    N'Saïdou',   'PC-AD-2015-00107', 'AG-NGA', 1),
+    ('CH-008', N'OUSMANOU',  N'Hamidou',  'PC-AD-2016-00108', 'AG-NGA', 1),
+    ('CH-009', N'NDJIDDA',   N'Abdou',    'PC-AD-2017-00109', 'AG-NGA', 1),
+    ('CH-010', N'YAYA',      N'Mohamadou','PC-AD-2013-00110', 'AG-NGA', 1),
+    ('CH-011', N'BOUBA',     N'Adamou',   'PC-AD-2019-00111', 'AG-NGA', 1),
+    ('CH-012', N'SALI',      N'Ibrahim',  'PC-AD-2014-00112', 'AG-NGA', 1),
+    ('CH-013', N'MOUSSA',    N'Daouda',   'PC-NO-2015-00113', 'AG-GAR', 1),
+    ('CH-014', N'HAYATOU',   N'Bakari',   'PC-NO-2016-00114', 'AG-GAR', 1),
+    ('CH-015', N'GAMBO',     N'Souley',   'PC-NO-2018-00115', 'AG-GAR', 1),
+    ('CH-016', N'ABDOULAYE', N'Ali',      'PC-EN-2014-00116', 'AG-MAR', 1),
+    ('CH-017', N'DAIROU',    N'Bouba',    'PC-EN-2017-00117', 'AG-MAR', 1),
+    ('CH-018', N'MBALLA',    N'Pierre',   'PC-ES-2015-00118', 'AG-BER', 1),
+    ('CH-019', N'NGOA',      N'Martin',   'PC-ES-2019-00119', 'AG-BER', 1),
+    ('CH-020', N'ATANGANA',  N'Jean',     'PC-CE-2013-00120', 'AG-YDE', 1),
+    ('CH-021', N'ESSOMBA',   N'Luc',      'PC-CE-2016-00121', 'AG-YDE', 1),
+    ('CH-022', N'OWONA',     N'Thomas',   'PC-CE-2018-00122', 'AG-YDE', 1),
+    ('CH-023', N'ONANA',     N'Simon',    'PC-CE-2014-00123', 'AG-YDE', 1),
+    ('CH-024', N'EKWALLA',   N'Samuel',   'PC-LT-2015-00124', 'AG-DLA', 1),
+    ('CH-025', N'NJOYA',     N'Ibrahim',  'PC-LT-2017-00125', 'AG-DLA', 1),
+    ('CH-026', N'KOUM',      N'André',    'PC-LT-2019-00126', 'AG-DLA', 1)
 ) AS ch (matricule, nom, prenom, numero_permis, code_agence, actif)
 JOIN ref.AGENCE AS ag ON ag.code_agence = ch.code_agence
 WHERE NOT EXISTS (SELECT 1 FROM ref.CHAUFFEUR AS x WHERE x.matricule = ch.matricule);
@@ -298,6 +332,7 @@ DECLARE @chevauchements INT = (
       AND b.date_debut <= ISNULL(a.date_fin, '9999-12-31'));
 
 IF @nb_villes < 8 OR @nb_lignes < 8 OR @nb_cars_dispo < 2 OR @nb_chauffeurs < 2
+   OR (SELECT COUNT(*) FROM ref.AGENCE) <> 6 OR (SELECT COUNT(*) FROM ref.CAR) <> 18
    OR ISNULL(@prix_t01_avant, 0) <> 5000 OR ISNULL(@prix_t01_apres, 0) <> 5500
    OR ISNULL(@forfait_t06, 0) <> 5000 OR @maroua_sur_nga_yde <> 0 OR @chevauchements <> 0
    OR @lignes_sans_tarif_debut <> 0
