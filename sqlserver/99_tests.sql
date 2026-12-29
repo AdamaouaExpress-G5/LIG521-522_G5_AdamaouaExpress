@@ -553,15 +553,15 @@ INSERT INTO #resultat VALUES ('RG11', N'DELETE direct d''un colis',
 
 /* RG14 - colis non retiré : alerte à 30 jours, retour à 60 jours */
 SET @d = DATEADD(DAY, 31, @arrivee);
-EXEC metier.p_detecter_souffrance @maintenant = @d;
+EXEC metier.p_detecter_souffrance @maintenant = @d, @id_colis = @id_c2;
 SET @k = (SELECT COUNT(*) FROM ops.ALERTE WHERE id_colis = @id_c2 AND type_alerte = 'COLIS_SOUFFRANCE');
-EXEC metier.p_detecter_souffrance @maintenant = @d;
+EXEC metier.p_detecter_souffrance @maintenant = @d, @id_colis = @id_c2;
 SET @k2 = (SELECT COUNT(*) FROM ops.ALERTE WHERE id_colis = @id_c2 AND type_alerte = 'COLIS_SOUFFRANCE');
 INSERT INTO #resultat VALUES ('RG14', N'Colis non retiré à 31 jours : une alerte, sans doublon',
        CONCAT(@k, N' puis ', @k2), N'1 puis 1', CASE WHEN @k = 1 AND @k2 = 1 THEN 1 ELSE 0 END);
 
 SET @d = DATEADD(DAY, 61, @arrivee);
-EXEC metier.p_detecter_souffrance @maintenant = @d;
+EXEC metier.p_detecter_souffrance @maintenant = @d, @id_colis = @id_c2;
 INSERT INTO #resultat SELECT 'RG14', N'Colis non retiré à 61 jours : retour à l''expéditeur',
        CONCAT(c.statut, N' / ', (SELECT COUNT(*) FROM ops.ALERTE WHERE id_colis = c.id_colis AND type_alerte = 'COLIS_RETOUR'), N' alerte'),
        N'RETOURNE / 1 alerte',

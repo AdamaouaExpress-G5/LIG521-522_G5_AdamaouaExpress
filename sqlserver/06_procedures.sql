@@ -1231,11 +1231,14 @@ GO
                     COLIS_SOUFFRANCE à 30 jours ; à 60 jours, il passe à
                     RETOURNE (retour à l'expéditeur) avec une alerte
                     COLIS_RETOUR. Chaque alerte n'est ouverte qu'une fois.
-   Entrée  : @maintenant : vide = maintenant (autre date : db_owner, tests)
+   Entrées : @maintenant : vide = maintenant (autre date : db_owner, tests) ;
+             @id_colis : vide = tous les colis ; sinon ce seul colis (tests,
+             pour ne pas toucher aux autres colis en avançant la date)
    Sorties : @nb_souffrance, @nb_retours
    --------------------------------------------------------------------- */
 CREATE OR ALTER PROCEDURE metier.p_detecter_souffrance
     @maintenant     DATETIME2(0) = NULL,
+    @id_colis       INT          = NULL,
     @nb_souffrance  INT          = NULL OUTPUT,
     @nb_retours     INT          = NULL OUTPUT
 AS
@@ -1256,7 +1259,8 @@ BEGIN
         /* 1. 60 jours : retour à l'expéditeur */
         INSERT INTO @retours (id_colis)
         SELECT id_colis FROM ops.COLIS WITH (UPDLOCK, HOLDLOCK)
-        WHERE statut = 'ARRIVE' AND date_arrivee <= DATEADD(DAY, -@jours_retour, @maintenant);
+        WHERE statut = 'ARRIVE' AND date_arrivee <= DATEADD(DAY, -@jours_retour, @maintenant)
+          AND (@id_colis IS NULL OR id_colis = @id_colis);
 
         EXEC sys.sp_set_session_context @key = N'metier.colis', @value = 1;
 
@@ -1287,6 +1291,7 @@ BEGIN
         FROM ops.COLIS AS c
         WHERE c.statut = 'ARRIVE'
           AND c.date_arrivee <= DATEADD(DAY, -@jours_souffrance, @maintenant)
+          AND (@id_colis IS NULL OR c.id_colis = @id_colis)
           AND NOT EXISTS (SELECT 1 FROM ops.ALERTE AS x
                           WHERE x.id_colis = c.id_colis AND x.type_alerte = 'COLIS_SOUFFRANCE');
 
