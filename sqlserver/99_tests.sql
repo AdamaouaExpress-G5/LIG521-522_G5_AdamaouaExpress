@@ -2,7 +2,8 @@
    Fichier    : sqlserver/99_tests.sql
    Auteur     : YANETI MONGLO Habib Joseph (membre 2, couche métier)
    Contenu    : tests de recette de la couche métier
-                T01 à T06 et T08 ; T07, T09 à T11 en L2
+                T01 à T09 et T11, plus les règles RG07 à RG15 ;
+                T10 (sécurité) est dans 09_securite.sql
    Prérequis  : scripts 01 à 07, dont 04_charger_referentiels.sql
                 (ligne NGA-GAR à 5 000 FCFA avant le 01/07/2026)
    Lancement  : en db_owner (les tests imposent des dates de vente et
@@ -356,6 +357,270 @@ INSERT INTO #resultat VALUES ('T08', N'DELETE direct d''un billet',
 SET @apres = (SELECT CONCAT(statut, N' ', prix) FROM ops.BILLET WHERE id_billet = @id_billet);
 INSERT INTO #resultat VALUES ('T08', N'Billet inchangé après les trois refus',
        ISNULL(@apres, N'supprimé'), @avant, CASE WHEN @apres = @avant THEN 1 ELSE 0 END);
+GO
+
+/* =====================================================================
+   Scénario colis, clôture, caisse et surveillance (L2)
+   Un jour J de mars 2026, différent à chaque lancement :
+   - départ 1 : Ngaoundéré-Yaoundé à J 10 h, 2 billets (sièges 20 et 21),
+     2 colis pour Yaoundé (12 kg et 5 kg) ;
+   - départ 2 : minibus de 30 places et 300 kg de soute, Ngaoundéré-Garoua
+     à J 20 h : 6 colis de 50 kg puis un 7e (soute pleine), 30 billets
+     (départ complet) ;
+   - départ 3 : Ngaoundéré-Garoua à J+1 7 h, sans billet (remplissage faible).
+   ===================================================================== */
+DECLARE @ligne_yde INT = (SELECT id_ligne FROM ref.LIGNE WHERE code_ligne = 'NGA-YDE');
+DECLARE @ligne_gar INT = (SELECT id_ligne FROM ref.LIGNE WHERE code_ligne = 'NGA-GAR');
+DECLARE @ag_nga INT = (SELECT id_agence FROM ref.AGENCE WHERE code_agence = 'AG-NGA');
+DECLARE @ag_yde INT = (SELECT id_agence FROM ref.AGENCE WHERE code_agence = 'AG-YDE');
+DECLARE @v_yde INT = (SELECT id_ville FROM ref.VILLE WHERE nom_ville = N'Yaoundé');
+DECLARE @v_gar INT = (SELECT id_ville FROM ref.VILLE WHERE nom_ville = N'Garoua');
+DECLARE @v_mar INT = (SELECT id_ville FROM ref.VILLE WHERE nom_ville = N'Maroua');
+DECLARE @v_tib INT = (SELECT id_ville FROM ref.VILLE WHERE nom_ville = N'Tibati');
+DECLARE @minibus INT = (SELECT id_car FROM ref.CAR WHERE immatriculation = 'AD-105-AX');
+DECLARE @n INT = (SELECT COUNT(*) FROM ops.COLIS WHERE expediteur_nom = N'ESSAI COLIS' AND poids_kg = 12);
+DECLARE @j DATETIME2(0) = DATEADD(DAY, @n, CAST('2026-03-02 08:00' AS DATETIME2(0)));
+DECLARE @car INT, @chauffeur INT, @dep1 INT, @dep2 INT, @dep3 INT, @h DATETIME2(0), @d DATETIME2(0);
+DECLARE @err INT, @i INT, @id INT, @num VARCHAR(20), @code VARCHAR(10), @montant INT, @prix INT;
+DECLARE @c1 VARCHAR(20), @code1 VARCHAR(10), @c2 VARCHAR(20), @id_c2 INT, @frais INT, @taux DECIMAL(5,2);
+DECLARE @arrivee DATETIME2(0), @theo INT, @ecart INT, @obtenu NVARCHAR(120), @k INT, @k2 INT;
+
+/* Départ 1 : Ngaoundéré-Yaoundé à J 10 h, 2 billets vendus la veille */
+SET @h = DATEADD(HOUR, 2, @j);
+SET @car = NULL; SET @chauffeur = NULL;
+EXEC #trouver_car_chauffeur @ligne_yde, @h, @car OUTPUT, @chauffeur OUTPUT;
+EXEC metier.p_programmer_depart @id_ligne = @ligne_yde, @id_car = @car, @id_chauffeur = @chauffeur,
+     @date_heure_depart = @h, @id_depart = @dep1 OUTPUT;
+SET @d = DATEADD(DAY, -1, @j);
+EXEC metier.p_vendre_billet @id_depart = @dep1, @num_siege = 20, @nom = N'ESSAI', @prenom = N'Embarqué',
+     @telephone = '600000020', @id_agence_vente = @ag_nga, @date_vente = @d;
+EXEC metier.p_vendre_billet @id_depart = @dep1, @num_siege = 21, @nom = N'ESSAI', @prenom = N'Absent',
+     @telephone = '600000021', @id_agence_vente = @ag_nga, @date_vente = @d;
+
+/* T07 - colis pour Maroua sur Ngaoundéré-Yaoundé : 50004 */
+SET @err = 0;
+BEGIN TRY
+    EXEC metier.p_enregistrer_colis @id_agence_depot = @ag_nga, @id_ligne = @ligne_yde, @id_ville_destination = @v_mar,
+         @expediteur_nom = N'ESSAI COLIS', @expediteur_telephone = '600000100',
+         @destinataire_nom = N'ESSAI DEST', @destinataire_telephone = '600000101',
+         @poids_kg = 3, @date_enregistrement = @j;
+END TRY BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('T07', N'Colis pour Maroua sur Ngaoundéré-Yaoundé',
+       CONCAT(N'erreur ', @err), N'erreur 50004', CASE WHEN @err = 50004 THEN 1 ELSE 0 END);
+INSERT INTO #resultat SELECT 'T07', N'Refus T07 écrit dans le journal',
+       CONCAT(COUNT(*), N' ligne(s)'), N'au moins 1', CASE WHEN COUNT(*) >= 1 THEN 1 ELSE 0 END
+FROM ops.JOURNAL_AUDIT WHERE objet = N'metier.p_enregistrer_colis' AND code_erreur = 50004 AND motif LIKE N'%Maroua%';
+
+SET @err = 0;
+BEGIN TRY
+    EXEC metier.p_enregistrer_colis @id_agence_depot = @ag_nga, @id_ligne = @ligne_yde, @id_ville_destination = @v_tib,
+         @expediteur_nom = N'ESSAI COLIS', @expediteur_telephone = '600000100',
+         @destinataire_nom = N'ESSAI DEST', @destinataire_telephone = '600000101',
+         @poids_kg = 3, @date_enregistrement = @j;
+END TRY BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('RG07', N'Colis pour Tibati (arrêt sans agence de retrait)',
+       CONCAT(N'erreur ', @err), N'erreur 50004', CASE WHEN @err = 50004 THEN 1 ELSE 0 END);
+
+/* T06 complet : colis de 12 kg, valeur 100 000 -> 7 000, encaissé */
+EXEC metier.p_enregistrer_colis @id_agence_depot = @ag_nga, @id_ligne = @ligne_yde, @id_ville_destination = @v_yde,
+     @expediteur_nom = N'ESSAI COLIS', @expediteur_telephone = '600000100',
+     @destinataire_nom = N'ESSAI DEST', @destinataire_telephone = '600000101',
+     @poids_kg = 12, @valeur_declaree = 100000, @date_enregistrement = @j,
+     @num_colis = @c1 OUTPUT, @code_retrait = @code1 OUTPUT, @montant = @montant OUTPUT;
+INSERT INTO #resultat SELECT 'T06', N'Colis de 12 kg enregistré : statut, prix, encaissement',
+       CONCAT(c.statut, N' ', c.montant, N' / encaissé ', e.montant), N'ENREGISTRE 7000 / encaissé 7000',
+       CASE WHEN c.statut = 'ENREGISTRE' AND c.montant = 7000 AND e.montant = 7000 THEN 1 ELSE 0 END
+FROM ops.COLIS AS c LEFT JOIN ops.ENCAISSEMENT AS e ON e.id_colis = c.id_colis AND e.type_operation = 'COLIS'
+WHERE c.num_colis = @c1;
+
+EXEC metier.p_enregistrer_colis @id_agence_depot = @ag_nga, @id_ligne = @ligne_yde, @id_ville_destination = @v_yde,
+     @expediteur_nom = N'ESSAI COLIS', @expediteur_telephone = '600000100',
+     @destinataire_nom = N'ESSAI OUBLI', @destinataire_telephone = '600000102',
+     @poids_kg = 5, @date_enregistrement = @j, @id_colis = @id_c2 OUTPUT, @num_colis = @c2 OUTPUT;
+
+/* RG07 et RG08 : chargement sur le départ 1 */
+SET @d = DATEADD(MINUTE, 30, @j);
+EXEC metier.p_charger_colis @num_colis = @c1, @id_depart = @dep1, @date_chargement = @d;
+EXEC metier.p_charger_colis @num_colis = @c2, @id_depart = @dep1, @date_chargement = @d;
+INSERT INTO #resultat SELECT 'RG07', N'Deux colis chargés sur le départ 1',
+       CONCAT(COUNT(*), N' CHARGE'), N'2 CHARGE', CASE WHEN COUNT(*) = 2 THEN 1 ELSE 0 END
+FROM ops.COLIS WHERE id_depart = @dep1 AND statut = 'CHARGE';
+
+SET @err = 0;
+BEGIN TRY EXEC metier.p_charger_colis @num_colis = @c1, @id_depart = @dep1, @date_chargement = @d; END TRY
+BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('RG08', N'Recharger un colis déjà CHARGE',
+       CONCAT(N'erreur ', @err), N'erreur 50007', CASE WHEN @err = 50007 THEN 1 ELSE 0 END);
+
+/* Départ 2 : minibus (300 kg de soute) sur Ngaoundéré-Garoua à J 20 h */
+SET @h = DATEADD(HOUR, 12, @j);
+SET @car = NULL; SET @chauffeur = NULL;
+EXEC #trouver_car_chauffeur @ligne_gar, @h, @car OUTPUT, @chauffeur OUTPUT;
+EXEC metier.p_programmer_depart @id_ligne = @ligne_gar, @id_car = @minibus, @id_chauffeur = @chauffeur,
+     @date_heure_depart = @h, @id_depart = @dep2 OUTPUT;
+
+SET @i = 1; SET @d = DATEADD(HOUR, 11, @j);
+WHILE @i <= 7
+BEGIN
+    SET @num = NULL;
+    EXEC metier.p_enregistrer_colis @id_agence_depot = @ag_nga, @id_ligne = @ligne_gar, @id_ville_destination = @v_gar,
+         @expediteur_nom = N'ESSAI SOUTE', @expediteur_telephone = '600000103',
+         @destinataire_nom = N'ESSAI DEST', @destinataire_telephone = '600000101',
+         @poids_kg = 50, @date_enregistrement = @j, @num_colis = @num OUTPUT;
+    SET @err = 0;
+    BEGIN TRY EXEC metier.p_charger_colis @num_colis = @num, @id_depart = @dep2, @date_chargement = @d; END TRY
+    BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+    SET @i += 1;
+END;
+INSERT INTO #resultat VALUES ('RG07', N'7e colis de 50 kg sur une soute de 300 kg',
+       CONCAT(N'erreur ', @err), N'erreur 50005', CASE WHEN @err = 50005 THEN 1 ELSE 0 END);
+
+/* RG12 : clôture du départ 1 à H-5 min, siège 21 absent */
+SET @d = DATEADD(MINUTE, 115, @j);
+EXEC metier.p_cloturer_depart @id_depart = @dep1, @sieges_absents = '21', @date_cloture = @d,
+     @taux_remplissage = @taux OUTPUT;
+INSERT INTO #resultat SELECT 'RG12', N'Clôture : départ, manifeste, billets',
+       CONCAT(d.statut, N' / ', m.nb_billets_valides, N' embarqué, ', m.nb_absents, N' absent, ',
+              m.nb_colis, N' colis, ', m.poids_colis_kg, N' kg'),
+       N'CLOTURE / 1 embarqué, 1 absent, 2 colis, 17.00 kg',
+       CASE WHEN d.statut = 'CLOTURE' AND m.nb_billets_valides = 1 AND m.nb_absents = 1
+                 AND m.nb_colis = 2 AND m.poids_colis_kg = 17 THEN 1 ELSE 0 END
+FROM ops.DEPART AS d LEFT JOIN ops.MANIFESTE AS m ON m.id_depart = d.id_depart
+WHERE d.id_depart = @dep1;
+INSERT INTO #resultat SELECT 'RG12', N'Remplissage du manifeste (2 billets / places)',
+       CAST(@taux AS NVARCHAR(20)), CAST(CAST(200.0 / c.nb_places AS DECIMAL(5,2)) AS NVARCHAR(20)),
+       CASE WHEN @taux = CAST(200.0 / c.nb_places AS DECIMAL(5,2)) THEN 1 ELSE 0 END
+FROM ops.DEPART AS d JOIN ref.CAR AS c ON c.id_car = d.id_car WHERE d.id_depart = @dep1;
+
+SET @err = 0;
+BEGIN TRY EXEC metier.p_cloturer_depart @id_depart = @dep1, @date_cloture = @d; END TRY
+BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('RG12', N'Clôturer deux fois le même départ',
+       CONCAT(N'erreur ', @err), N'erreur 50001', CASE WHEN @err = 50001 THEN 1 ELSE 0 END);
+
+SET @arrivee = (SELECT date_heure_arrivee_prevue FROM ops.DEPART WHERE id_depart = @dep1);
+INSERT INTO #resultat SELECT 'RG08', N'Colis du départ clos : ARRIVE à l''heure prévue',
+       CONCAT(COUNT(*), N' ARRIVE'), N'2 ARRIVE', CASE WHEN COUNT(*) = 2 THEN 1 ELSE 0 END
+FROM ops.COLIS WHERE id_depart = @dep1 AND statut = 'ARRIVE' AND date_arrivee = @arrivee;
+
+/* T09 - retrait à J+9 : 800 FCFA ; refus avec un faux code ou ailleurs */
+SET @d = DATEADD(DAY, 9, @arrivee);
+SET @err = 0;
+BEGIN TRY EXEC metier.p_retirer_colis @num_colis = @c1, @code_retrait = 'FAUX', @id_agence_retrait = @ag_yde, @date_retrait = @d; END TRY
+BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('RG09', N'Retrait avec un faux code',
+       CONCAT(N'erreur ', @err), N'erreur 50006', CASE WHEN @err = 50006 THEN 1 ELSE 0 END);
+
+SET @err = 0;
+BEGIN TRY EXEC metier.p_retirer_colis @num_colis = @c1, @code_retrait = @code1, @id_agence_retrait = @ag_nga, @date_retrait = @d; END TRY
+BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('RG09', N'Retrait à Ngaoundéré d''un colis pour Yaoundé',
+       CONCAT(N'erreur ', @err), N'erreur 50006', CASE WHEN @err = 50006 THEN 1 ELSE 0 END);
+
+EXEC metier.p_retirer_colis @num_colis = @c1, @code_retrait = @code1, @id_agence_retrait = @ag_yde,
+     @date_retrait = @d, @frais_magasinage = @frais OUTPUT;
+INSERT INTO #resultat SELECT 'T09', N'Retrait 9 jours après l''arrivée : magasinage',
+       CONCAT(c.statut, N' ', c.frais_magasinage, N' / encaissé ', e.montant), N'RETIRE 800 / encaissé 800',
+       CASE WHEN c.statut = 'RETIRE' AND c.frais_magasinage = 800 AND e.montant = 800 THEN 1 ELSE 0 END
+FROM ops.COLIS AS c LEFT JOIN ops.ENCAISSEMENT AS e ON e.id_colis = c.id_colis AND e.type_operation = 'MAGASINAGE'
+WHERE c.num_colis = @c1;
+
+/* T11 - colis RETIRE remis à CHARGE : 50007 */
+SET @err = 0;
+BEGIN TRY UPDATE ops.COLIS SET statut = 'CHARGE' WHERE num_colis = @c1; END TRY
+BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('T11', N'UPDATE d''un colis RETIRE vers CHARGE',
+       CONCAT(N'erreur ', @err), N'erreur 50007', CASE WHEN @err = 50007 THEN 1 ELSE 0 END);
+
+SET @err = 0;
+BEGIN TRY EXEC metier.p_charger_colis @num_colis = @c1, @id_depart = @dep2; END TRY
+BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('T11', N'Recharger par la procédure un colis RETIRE',
+       CONCAT(N'erreur ', @err), N'erreur 50007', CASE WHEN @err = 50007 THEN 1 ELSE 0 END);
+
+SET @err = 0;
+BEGIN TRY UPDATE ops.COLIS SET poids_kg = 1 WHERE num_colis = @c2; END TRY
+BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('RG11', N'UPDATE direct du poids d''un colis',
+       CONCAT(N'erreur ', @err), N'erreur 50009', CASE WHEN @err = 50009 THEN 1 ELSE 0 END);
+
+SET @err = 0;
+BEGIN TRY DELETE FROM ops.COLIS WHERE num_colis = @c2; END TRY
+BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('RG11', N'DELETE direct d''un colis',
+       CONCAT(N'erreur ', @err), N'erreur 50009', CASE WHEN @err = 50009 THEN 1 ELSE 0 END);
+
+/* RG14 - colis non retiré : alerte à 30 jours, retour à 60 jours */
+SET @d = DATEADD(DAY, 31, @arrivee);
+EXEC metier.p_detecter_souffrance @maintenant = @d;
+SET @k = (SELECT COUNT(*) FROM ops.ALERTE WHERE id_colis = @id_c2 AND type_alerte = 'COLIS_SOUFFRANCE');
+EXEC metier.p_detecter_souffrance @maintenant = @d;
+SET @k2 = (SELECT COUNT(*) FROM ops.ALERTE WHERE id_colis = @id_c2 AND type_alerte = 'COLIS_SOUFFRANCE');
+INSERT INTO #resultat VALUES ('RG14', N'Colis non retiré à 31 jours : une alerte, sans doublon',
+       CONCAT(@k, N' puis ', @k2), N'1 puis 1', CASE WHEN @k = 1 AND @k2 = 1 THEN 1 ELSE 0 END);
+
+SET @d = DATEADD(DAY, 61, @arrivee);
+EXEC metier.p_detecter_souffrance @maintenant = @d;
+INSERT INTO #resultat SELECT 'RG14', N'Colis non retiré à 61 jours : retour à l''expéditeur',
+       CONCAT(c.statut, N' / ', (SELECT COUNT(*) FROM ops.ALERTE WHERE id_colis = c.id_colis AND type_alerte = 'COLIS_RETOUR'), N' alerte'),
+       N'RETOURNE / 1 alerte',
+       CASE WHEN c.statut = 'RETOURNE'
+                 AND (SELECT COUNT(*) FROM ops.ALERTE WHERE id_colis = c.id_colis AND type_alerte = 'COLIS_RETOUR') = 1
+            THEN 1 ELSE 0 END
+FROM ops.COLIS AS c WHERE c.id_colis = @id_c2;
+
+/* RG15 - arrêté de caisse de Ngaoundéré au jour J, 6 000 FCFA manquants */
+SET @theo = (SELECT SUM(montant) FROM ops.ENCAISSEMENT
+             WHERE id_agence = @ag_nga AND mode_paiement = 'ESPECES' AND id_arrete IS NULL
+               AND date_encaissement >= CAST(@j AS DATE) AND date_encaissement < DATEADD(DAY, 1, CAST(@j AS DATE)));
+SET @montant = @theo - 6000;
+DECLARE @jour_caisse DATE = CAST(@j AS DATE);
+EXEC metier.p_arreter_caisse @id_agence = @ag_nga, @date_caisse = @jour_caisse, @montant_compte = @montant,
+     @montant_theorique = @theo OUTPUT, @ecart = @ecart OUTPUT;
+INSERT INTO #resultat SELECT 'RG15', N'Arrêté avec 6 000 FCFA manquants : écart et alerte ECART',
+       CONCAT(a.ecart, N' / ', (SELECT COUNT(*) FROM ops.ALERTE WHERE id_arrete = a.id_arrete AND type_alerte = 'ECART'), N' alerte'),
+       N'-6000 / 1 alerte',
+       CASE WHEN a.ecart = -6000
+                 AND (SELECT COUNT(*) FROM ops.ALERTE WHERE id_arrete = a.id_arrete AND type_alerte = 'ECART') = 1
+            THEN 1 ELSE 0 END
+FROM ops.ARRETE_CAISSE AS a WHERE a.id_agence = @ag_nga AND a.date_caisse = @jour_caisse;
+
+SET @err = 0;
+BEGIN TRY EXEC metier.p_arreter_caisse @id_agence = @ag_nga, @date_caisse = @jour_caisse, @montant_compte = 0; END TRY
+BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
+INSERT INTO #resultat VALUES ('RG15', N'Arrêter deux fois la même caisse',
+       CONCAT(N'erreur ', @err), N'erreur 50007', CASE WHEN @err = 50007 THEN 1 ELSE 0 END);
+
+/* RG13 - départ complet avant H-2 : alerte et départ supplémentaire */
+SET @i = 1; SET @d = DATEADD(DAY, -1, @j);
+WHILE @i <= 30
+BEGIN
+    EXEC metier.p_vendre_billet @id_depart = @dep2, @num_siege = @i, @nom = N'ESSAI', @prenom = N'Complet',
+         @telephone = '600000030', @id_agence_vente = @ag_nga, @date_vente = @d;
+    SET @i += 1;
+END;
+SET @d = DATEADD(HOUR, -5, (SELECT date_heure_depart FROM ops.DEPART WHERE id_depart = @dep2));
+EXEC metier.p_surveiller_departs @maintenant = @d;
+INSERT INTO #resultat SELECT 'RG13', N'Minibus complet à H-5 : alerte et départ supplémentaire',
+       CONCAT((SELECT COUNT(*) FROM ops.ALERTE WHERE id_depart = @dep2 AND type_alerte = 'DEPART_COMPLET'), N' alerte / ',
+              (SELECT COUNT(*) FROM ops.DEPART WHERE id_depart_initial = @dep2 AND est_supplementaire = 1), N' départ'),
+       N'1 alerte / 1 départ',
+       CASE WHEN (SELECT COUNT(*) FROM ops.ALERTE WHERE id_depart = @dep2 AND type_alerte = 'DEPART_COMPLET') = 1
+             AND (SELECT COUNT(*) FROM ops.DEPART WHERE id_depart_initial = @dep2 AND est_supplementaire = 1) = 1
+            THEN 1 ELSE 0 END;
+
+/* RG13 - départ 3 vide à H-1 : alerte de remplissage faible, une seule fois */
+SET @h = DATEADD(HOUR, 23, @j);
+SET @car = NULL; SET @chauffeur = NULL;
+EXEC #trouver_car_chauffeur @ligne_gar, @h, @car OUTPUT, @chauffeur OUTPUT;
+EXEC metier.p_programmer_depart @id_ligne = @ligne_gar, @id_car = @car, @id_chauffeur = @chauffeur,
+     @date_heure_depart = @h, @id_depart = @dep3 OUTPUT;
+SET @d = DATEADD(HOUR, -1, @h);
+EXEC metier.p_surveiller_departs @maintenant = @d;
+EXEC metier.p_surveiller_departs @maintenant = @d;
+INSERT INTO #resultat SELECT 'RG13', N'Départ vide à H-1 : alerte de remplissage faible, sans doublon',
+       CONCAT(COUNT(*), N' alerte'), N'1 alerte', CASE WHEN COUNT(*) = 1 THEN 1 ELSE 0 END
+FROM ops.ALERTE WHERE id_depart = @dep3 AND type_alerte = 'REMPLISSAGE_FAIBLE';
 GO
 
 /* ---------------------------------------------------------------------

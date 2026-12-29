@@ -83,5 +83,71 @@ BEGIN
 END;
 GO
 
+/* ---------------------------------------------------------------------
+   ops.trg_statut_colis
+   Règles  : RG08 - les statuts d'un colis se suivent dans l'ordre, sans
+                    retour en arrière :
+                    ENREGISTRE -> CHARGE -> ARRIVE -> RETIRE ou RETOURNE ;
+             RG11 - un colis est immuable : seules les procédures métier le
+                    font avancer (marque de session 'metier.colis') ; les
+                    données de dépôt (poids, prix, personnes) sont figées.
+   Test    : T11 (colis RETIRE remis à CHARGE -> 50007)
+   Ordre des contrôles : le statut d'abord (50007), puis l'origine de la
+   modification et les colonnes figées (50009). DELETE : toujours 50009.
+   Journal : comme trg_billet_immuable, le refus est renvoyé à l'appelant
+             sans trace (elle serait annulée avec la transaction).
+   --------------------------------------------------------------------- */
+CREATE OR ALTER TRIGGER ops.trg_statut_colis
+ON ops.COLIS
+INSTEAD OF UPDATE, DELETE
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM deleted)
+        RETURN;
+
+    IF NOT EXISTS (SELECT 1 FROM inserted)
+        THROW 50009, N'Modification interdite : un colis ne se supprime pas (RG11).', 1;
+
+    -- RG08 : passages permis (ou statut inchangé)
+    IF EXISTS (SELECT 1
+               FROM inserted AS i
+               JOIN deleted  AS d ON d.id_colis = i.id_colis
+               WHERE i.statut <> d.statut
+                 AND NOT (   (d.statut = 'ENREGISTRE' AND i.statut = 'CHARGE')
+                          OR (d.statut = 'CHARGE'     AND i.statut = 'ARRIVE')
+                          OR (d.statut = 'ARRIVE'     AND i.statut IN ('RETIRE', 'RETOURNE'))))
+        THROW 50007, N'Statut interdit : un colis avance ENREGISTRE, CHARGE, ARRIVE puis RETIRE ou RETOURNE, sans retour en arrière (RG08).', 1;
+
+    IF ISNULL(CAST(SESSION_CONTEXT(N'metier.colis') AS INT), 0) <> 1
+        THROW 50009, N'Modification interdite : UPDATE direct sur un colis ; passer par les procédures colis (RG11).', 1;
+
+    IF EXISTS (SELECT 1
+               FROM inserted AS i
+               JOIN deleted  AS d ON d.id_colis = i.id_colis
+               WHERE i.num_colis <> d.num_colis OR i.code_retrait <> d.code_retrait
+                  OR i.id_agence_depot <> d.id_agence_depot OR i.id_ligne <> d.id_ligne
+                  OR i.id_ville_destination <> d.id_ville_destination
+                  OR i.expediteur_nom <> d.expediteur_nom OR i.expediteur_telephone <> d.expediteur_telephone
+                  OR i.destinataire_nom <> d.destinataire_nom OR i.destinataire_telephone <> d.destinataire_telephone
+                  OR i.poids_kg <> d.poids_kg OR i.valeur_declaree <> d.valeur_declaree
+                  OR i.montant <> d.montant OR i.date_enregistrement <> d.date_enregistrement)
+        THROW 50009, N'Modification interdite : les données de dépôt d''un colis sont figées (RG11).', 1;
+
+    UPDATE c
+    SET c.statut            = i.statut,
+        c.id_depart         = i.id_depart,
+        c.date_chargement   = i.date_chargement,
+        c.date_arrivee      = i.date_arrivee,
+        c.date_retrait      = i.date_retrait,
+        c.date_retour       = i.date_retour,
+        c.frais_magasinage  = i.frais_magasinage,
+        c.id_agence_retrait = i.id_agence_retrait
+    FROM ops.COLIS AS c
+    JOIN inserted  AS i ON i.id_colis = c.id_colis;
+END;
+GO
+
 PRINT N'07 - déclencheurs créés.';
 GO
