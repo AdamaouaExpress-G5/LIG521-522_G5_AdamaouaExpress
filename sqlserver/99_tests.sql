@@ -2,9 +2,9 @@
    Fichier    : sqlserver/99_tests.sql
    Auteur     : YANETI MONGLO Habib Joseph (membre 2, couche métier)
    Contenu    : tests de recette de la couche métier
-                T01 à T09 et T11, plus les règles RG07 à RG15 ;
+                T01 à T09 et T11, plus les règles RG07 à RG17 et les vues ;
                 T10 (sécurité) est dans 09_securite.sql
-   Prérequis  : scripts 01 à 07, dont 04_charger_referentiels.sql
+   Prérequis  : scripts 01 à 08, dont 04_charger_referentiels.sql
                 (ligne NGA-GAR à 5 000 FCFA avant le 01/07/2026)
    Lancement  : en db_owner (les tests imposent des dates de vente et
                 d'annulation passées)
@@ -621,6 +621,48 @@ EXEC metier.p_surveiller_departs @maintenant = @d;
 INSERT INTO #resultat SELECT 'RG13', N'Départ vide à H-1 : alerte de remplissage faible, sans doublon',
        CONCAT(COUNT(*), N' alerte'), N'1 alerte', CASE WHEN COUNT(*) = 1 THEN 1 ELSE 0 END
 FROM ops.ALERTE WHERE id_depart = @dep3 AND type_alerte = 'REMPLISSAGE_FAIBLE';
+GO
+
+/* =====================================================================
+   RG17 - audit des tarifs et des statuts de car
+   Un tarif est augmenté de 1 FCFA puis remis ; le car en maintenance
+   AD-106-AX repasse DISPONIBLE puis EN_MAINTENANCE : 2 lignes chacun.
+   ===================================================================== */
+DECLARE @debut BIGINT = ISNULL((SELECT MAX(id_journal) FROM ops.JOURNAL_AUDIT), 0);
+DECLARE @tarif INT = (SELECT MAX(id_tarif_ligne) FROM ref.TARIF_LIGNE);
+DECLARE @k INT, @k2 INT;
+
+UPDATE ref.TARIF_LIGNE SET prix = prix + 1 WHERE id_tarif_ligne = @tarif;
+UPDATE ref.TARIF_LIGNE SET prix = prix - 1 WHERE id_tarif_ligne = @tarif;
+SET @k = (SELECT COUNT(*) FROM ops.JOURNAL_AUDIT
+          WHERE id_journal > @debut AND type_evenement = 'MODIF_TARIF' AND cle_concernee = CONCAT(N'tarif=', @tarif)
+            AND ancienne_valeur IS NOT NULL AND nouvelle_valeur IS NOT NULL AND utilisateur IS NOT NULL);
+INSERT INTO #resultat VALUES ('RG17', N'Tarif modifié puis remis : journalisé avec avant et après',
+       CONCAT(@k, N' ligne(s)'), N'2 ligne(s)', CASE WHEN @k = 2 THEN 1 ELSE 0 END);
+
+UPDATE ref.CAR SET statut = 'DISPONIBLE'     WHERE immatriculation = 'AD-106-AX';
+UPDATE ref.CAR SET statut = 'EN_MAINTENANCE' WHERE immatriculation = 'AD-106-AX';
+UPDATE ref.CAR SET marque = marque           WHERE immatriculation = 'AD-106-AX';   -- pas de changement de statut
+SET @k2 = (SELECT COUNT(*) FROM ops.JOURNAL_AUDIT
+           WHERE id_journal > @debut AND type_evenement = 'MODIF_STATUT_CAR' AND cle_concernee = 'AD-106-AX');
+INSERT INTO #resultat VALUES ('RG17', N'Car remis en service puis en maintenance : journalisé',
+       CONCAT(@k2, N' ligne(s)'), N'2 ligne(s)', CASE WHEN @k2 = 2 THEN 1 ELSE 0 END);
+
+/* Vues : elles s'ouvrent et montrent ce que les tables contiennent */
+SET @k  = (SELECT COUNT(*) FROM metier.v_alertes_ouvertes);
+SET @k2 = (SELECT COUNT(*) FROM ops.ALERTE WHERE statut = 'OUVERTE');
+INSERT INTO #resultat VALUES ('VUES', N'v_alertes_ouvertes : toutes les alertes ouvertes',
+       CONCAT(@k, N' alertes'), CONCAT(@k2, N' alertes'), CASE WHEN @k = @k2 AND @k > 0 THEN 1 ELSE 0 END);
+
+SET @k  = (SELECT COUNT(*) FROM metier.v_colis_agence WHERE role_agence = 'RETRAIT');
+SET @k2 = (SELECT COUNT(*) FROM ops.COLIS WHERE statut = 'ARRIVE');
+INSERT INTO #resultat VALUES ('VUES', N'v_colis_agence : colis arrivés à remettre',
+       CONCAT(@k, N' colis'), CONCAT(@k2, N' colis'), CASE WHEN @k = @k2 THEN 1 ELSE 0 END);
+
+SET @k  = (SELECT COUNT(*) FROM metier.v_departs_du_jour);
+SET @k2 = (SELECT COUNT(*) FROM ops.DEPART WHERE CAST(date_heure_depart AS DATE) = CAST(SYSDATETIME() AS DATE));
+INSERT INTO #resultat VALUES ('VUES', N'v_departs_du_jour : départs d''aujourd''hui',
+       CONCAT(@k, N' départs'), CONCAT(@k2, N' départs'), CASE WHEN @k = @k2 THEN 1 ELSE 0 END);
 GO
 
 /* ---------------------------------------------------------------------

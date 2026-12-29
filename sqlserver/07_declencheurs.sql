@@ -1,10 +1,12 @@
 /* =====================================================================
    Fichier    : sqlserver/07_declencheurs.sql
    Auteur     : YANETI MONGLO Habib Joseph (membre 2, couche métier)
-   Contenu    : déclencheurs de la couche métier
+   Contenu    : déclencheurs de la couche métier : trg_billet_immuable,
+                trg_statut_colis (RG08, RG11), trg_audit_tarif,
+                trg_audit_tarif_colis et trg_audit_car (RG17)
    Prérequis  : 01 à 06
    Relançable : oui (CREATE OR ALTER)
-   Erreurs    : 50009 (modification interdite)
+   Erreurs    : 50007 (statut interdit), 50009 (modification interdite)
    ===================================================================== */
 USE AdamaouaExpress;
 GO
@@ -146,6 +148,78 @@ BEGIN
         c.id_agence_retrait = i.id_agence_retrait
     FROM ops.COLIS AS c
     JOIN inserted  AS i ON i.id_colis = c.id_colis;
+END;
+GO
+
+/* ---------------------------------------------------------------------
+   ref.trg_audit_tarif  (sur les deux grilles : billets et colis)
+   Règle   : RG17 - toute création, modification ou suppression d'un tarif
+                    est journalisée (MODIF_TARIF), avec l'ancienne et la
+                    nouvelle valeur et l'utilisateur.
+   --------------------------------------------------------------------- */
+CREATE OR ALTER TRIGGER ref.trg_audit_tarif
+ON ref.TARIF_LIGNE
+AFTER INSERT, UPDATE, DELETE
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    INSERT INTO ops.JOURNAL_AUDIT (type_evenement, objet, cle_concernee, ancienne_valeur, nouvelle_valeur)
+    SELECT 'MODIF_TARIF', N'ref.TARIF_LIGNE',
+           CONCAT(N'tarif=', COALESCE(i.id_tarif_ligne, d.id_tarif_ligne)),
+           CASE WHEN d.id_tarif_ligne IS NOT NULL
+                THEN CONCAT(N'ligne ', d.id_ligne, N' ', d.classe, N' ', d.prix, N' FCFA du ',
+                            FORMAT(d.date_debut, 'dd/MM/yyyy'), N' au ', ISNULL(FORMAT(d.date_fin, 'dd/MM/yyyy'), N'...')) END,
+           CASE WHEN i.id_tarif_ligne IS NOT NULL
+                THEN CONCAT(N'ligne ', i.id_ligne, N' ', i.classe, N' ', i.prix, N' FCFA du ',
+                            FORMAT(i.date_debut, 'dd/MM/yyyy'), N' au ', ISNULL(FORMAT(i.date_fin, 'dd/MM/yyyy'), N'...')) END
+    FROM inserted AS i
+    FULL OUTER JOIN deleted AS d ON d.id_tarif_ligne = i.id_tarif_ligne;
+END;
+GO
+
+CREATE OR ALTER TRIGGER ref.trg_audit_tarif_colis
+ON ref.TARIF_COLIS
+AFTER INSERT, UPDATE, DELETE
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    INSERT INTO ops.JOURNAL_AUDIT (type_evenement, objet, cle_concernee, ancienne_valeur, nouvelle_valeur)
+    SELECT 'MODIF_TARIF', N'ref.TARIF_COLIS',
+           CONCAT(N'tarif=', COALESCE(i.id_tarif_colis, d.id_tarif_colis)),
+           CASE WHEN d.id_tarif_colis IS NOT NULL
+                THEN CONCAT(N'ligne ', d.id_ligne, N' ', d.poids_min_kg, N'-', d.poids_max_kg, N' kg ', d.forfait,
+                            N' FCFA du ', FORMAT(d.date_debut, 'dd/MM/yyyy'), N' au ', ISNULL(FORMAT(d.date_fin, 'dd/MM/yyyy'), N'...')) END,
+           CASE WHEN i.id_tarif_colis IS NOT NULL
+                THEN CONCAT(N'ligne ', i.id_ligne, N' ', i.poids_min_kg, N'-', i.poids_max_kg, N' kg ', i.forfait,
+                            N' FCFA du ', FORMAT(i.date_debut, 'dd/MM/yyyy'), N' au ', ISNULL(FORMAT(i.date_fin, 'dd/MM/yyyy'), N'...')) END
+    FROM inserted AS i
+    FULL OUTER JOIN deleted AS d ON d.id_tarif_colis = i.id_tarif_colis;
+END;
+GO
+
+/* ---------------------------------------------------------------------
+   ref.trg_audit_car
+   Règle   : RG17 - tout changement de statut d'un car (DISPONIBLE,
+                    EN_MAINTENANCE, HORS_SERVICE...) est journalisé
+                    (MODIF_STATUT_CAR), avec l'ancien et le nouveau statut.
+   --------------------------------------------------------------------- */
+CREATE OR ALTER TRIGGER ref.trg_audit_car
+ON ref.CAR
+AFTER UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT UPDATE(statut)
+        RETURN;
+
+    INSERT INTO ops.JOURNAL_AUDIT (type_evenement, objet, cle_concernee, ancienne_valeur, nouvelle_valeur)
+    SELECT 'MODIF_STATUT_CAR', N'ref.CAR', i.immatriculation, d.statut, i.statut
+    FROM inserted AS i
+    JOIN deleted  AS d ON d.id_car = i.id_car
+    WHERE i.statut <> d.statut;
 END;
 GO
 
