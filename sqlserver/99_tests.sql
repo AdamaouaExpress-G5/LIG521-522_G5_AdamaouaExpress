@@ -361,12 +361,13 @@ GO
 
 /* =====================================================================
    Scénario colis, clôture, caisse et surveillance (L2)
-   Un jour J de mars 2026, différent à chaque lancement :
+   Un jour J du 01 au 18/12/2026, après la période du jeu d'essai (dont
+   les caisses sont déjà arrêtées), différent à chaque lancement :
    - départ 1 : Ngaoundéré-Yaoundé à J 10 h, 2 billets (sièges 20 et 21),
      2 colis pour Yaoundé (12 kg et 5 kg) ;
    - départ 2 : minibus de 30 places et 300 kg de soute, Ngaoundéré-Garoua
-     à J 20 h : 6 colis de 50 kg puis un 7e (soute pleine), 30 billets
-     (départ complet) ;
+     à J 20 h (6 h plus tard à chaque tour des 18 jours) : 6 colis de
+     50 kg puis un 7e (soute pleine), 30 billets (départ complet) ;
    - départ 3 : Ngaoundéré-Garoua à J+1 7 h, sans billet (remplissage faible).
    ===================================================================== */
 DECLARE @ligne_yde INT = (SELECT id_ligne FROM ref.LIGNE WHERE code_ligne = 'NGA-YDE');
@@ -379,7 +380,7 @@ DECLARE @v_mar INT = (SELECT id_ville FROM ref.VILLE WHERE nom_ville = N'Maroua'
 DECLARE @v_tib INT = (SELECT id_ville FROM ref.VILLE WHERE nom_ville = N'Tibati');
 DECLARE @minibus INT = (SELECT id_car FROM ref.CAR WHERE immatriculation = 'AD-105-AX');
 DECLARE @n INT = (SELECT COUNT(*) FROM ops.COLIS WHERE expediteur_nom = N'ESSAI COLIS' AND poids_kg = 12);
-DECLARE @j DATETIME2(0) = DATEADD(DAY, @n, CAST('2026-03-02 08:00' AS DATETIME2(0)));
+DECLARE @j DATETIME2(0) = DATEADD(DAY, @n % 18, CAST('2026-12-01 08:00' AS DATETIME2(0)));
 DECLARE @car INT, @chauffeur INT, @dep1 INT, @dep2 INT, @dep3 INT, @h DATETIME2(0), @d DATETIME2(0);
 DECLARE @err INT, @i INT, @id INT, @num VARCHAR(20), @code VARCHAR(10), @montant INT, @prix INT;
 DECLARE @c1 VARCHAR(20), @code1 VARCHAR(10), @c2 VARCHAR(20), @id_c2 INT, @frais INT, @taux DECIMAL(5,2);
@@ -453,7 +454,7 @@ INSERT INTO #resultat VALUES ('RG08', N'Recharger un colis déjà CHARGE',
        CONCAT(N'erreur ', @err), N'erreur 50007', CASE WHEN @err = 50007 THEN 1 ELSE 0 END);
 
 /* Départ 2 : minibus (300 kg de soute) sur Ngaoundéré-Garoua à J 20 h */
-SET @h = DATEADD(HOUR, 12, @j);
+SET @h = DATEADD(HOUR, 12 + 6 * (@n / 18), @j);
 SET @car = NULL; SET @chauffeur = NULL;
 EXEC #trouver_car_chauffeur @ligne_gar, @h, @car OUTPUT, @chauffeur OUTPUT;
 EXEC metier.p_programmer_depart @id_ligne = @ligne_gar, @id_car = @minibus, @id_chauffeur = @chauffeur,
@@ -569,24 +570,29 @@ INSERT INTO #resultat SELECT 'RG14', N'Colis non retiré à 61 jours : retour à
             THEN 1 ELSE 0 END
 FROM ops.COLIS AS c WHERE c.id_colis = @id_c2;
 
-/* RG15 - arrêté de caisse de Ngaoundéré au jour J, 6 000 FCFA manquants */
-SET @theo = (SELECT SUM(montant) FROM ops.ENCAISSEMENT
-             WHERE id_agence = @ag_nga AND mode_paiement = 'ESPECES' AND id_arrete IS NULL
-               AND date_encaissement >= CAST(@j AS DATE) AND date_encaissement < DATEADD(DAY, 1, CAST(@j AS DATE)));
-SET @montant = @theo - 6000;
+/* RG15 - arrêté de caisse au jour J, 6 000 FCFA de trop, dans la première
+   agence dont la caisse de ce jour n'est pas encore arrêtée */
 DECLARE @jour_caisse DATE = CAST(@j AS DATE);
-EXEC metier.p_arreter_caisse @id_agence = @ag_nga, @date_caisse = @jour_caisse, @montant_compte = @montant,
+DECLARE @ag_caisse INT = (SELECT MIN(a.id_agence) FROM ref.AGENCE AS a
+                          WHERE NOT EXISTS (SELECT 1 FROM ops.ARRETE_CAISSE AS x
+                                            WHERE x.id_agence = a.id_agence AND x.date_caisse = @jour_caisse));
+SET @theo = ISNULL((SELECT SUM(montant) FROM ops.ENCAISSEMENT
+                    WHERE id_agence = @ag_caisse AND mode_paiement = 'ESPECES' AND id_arrete IS NULL
+                      AND date_encaissement >= @jour_caisse AND date_encaissement < DATEADD(DAY, 1, @jour_caisse)), 0);
+SET @montant = @theo + 6000;
+EXEC metier.p_arreter_caisse @id_agence = @ag_caisse, @date_caisse = @jour_caisse, @montant_compte = @montant,
      @montant_theorique = @theo OUTPUT, @ecart = @ecart OUTPUT;
-INSERT INTO #resultat SELECT 'RG15', N'Arrêté avec 6 000 FCFA manquants : écart et alerte ECART',
+INSERT INTO #resultat SELECT 'RG15', N'Arrêté avec 6 000 FCFA de trop : écart et alerte ECART',
        CONCAT(a.ecart, N' / ', (SELECT COUNT(*) FROM ops.ALERTE WHERE id_arrete = a.id_arrete AND type_alerte = 'ECART'), N' alerte'),
-       N'-6000 / 1 alerte',
-       CASE WHEN a.ecart = -6000
+       N'6000 / 1 alerte',
+       CASE WHEN a.ecart = 6000
                  AND (SELECT COUNT(*) FROM ops.ALERTE WHERE id_arrete = a.id_arrete AND type_alerte = 'ECART') = 1
             THEN 1 ELSE 0 END
-FROM ops.ARRETE_CAISSE AS a WHERE a.id_agence = @ag_nga AND a.date_caisse = @jour_caisse;
+FROM (SELECT 1 AS x) AS un
+LEFT JOIN ops.ARRETE_CAISSE AS a ON a.id_agence = @ag_caisse AND a.date_caisse = @jour_caisse;
 
 SET @err = 0;
-BEGIN TRY EXEC metier.p_arreter_caisse @id_agence = @ag_nga, @date_caisse = @jour_caisse, @montant_compte = 0; END TRY
+BEGIN TRY EXEC metier.p_arreter_caisse @id_agence = @ag_caisse, @date_caisse = @jour_caisse, @montant_compte = 0; END TRY
 BEGIN CATCH SET @err = ERROR_NUMBER(); END CATCH;
 INSERT INTO #resultat VALUES ('RG15', N'Arrêter deux fois la même caisse',
        CONCAT(N'erreur ', @err), N'erreur 50007', CASE WHEN @err = 50007 THEN 1 ELSE 0 END);
