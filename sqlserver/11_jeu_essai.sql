@@ -160,7 +160,8 @@ BEGIN
     FROM #equipe AS q
     JOIN ref.LIGNE AS l ON l.id_ligne = q.id_ligne
     CROSS JOIN (SELECT k - 1 AS k FROM #n WHERE k <= @nb_jours) AS j
-    CROSS APPLY (SELECT DATEADD(MINUTE, q.minutes, CAST(DATEADD(DAY, j.k, @date_debut) AS DATETIME2(0))) AS dep) AS x;
+    CROSS APPLY (SELECT DATEADD(MINUTE, q.minutes, CAST(DATEADD(DAY, j.k, @date_debut) AS DATETIME2(0))) AS dep) AS x
+    ORDER BY x.dep, q.num;          -- numéros dans l'ordre : ils servent au tirage
 
     /* -----------------------------------------------------------------
        3. Remplissage visé de chaque départ, en %
@@ -228,7 +229,8 @@ BEGIN
            DATEADD(HOUR, 1, d.depart), DATEADD(HOUR, 1, d.arrivee),
            'CLOTURE', 1, d.id_depart, DATEADD(MINUTE, 50, d.depart), DATEADD(DAY, -2, d.depart)
     FROM #suppl AS s
-    JOIN #dep   AS d ON d.id_depart = s.id_depart_initial;
+    JOIN #dep   AS d ON d.id_depart = s.id_depart_initial
+    ORDER BY d.depart, d.id_depart;
 
     INSERT INTO #dep (id_depart, id_ligne, sens, depart, arrivee, nb_places, nb_vip,
                       agence_dep, agence_arr, ville_arr, taux, est_suppl)
@@ -257,7 +259,8 @@ BEGIN
                  (10, N'Brigitte'), (11, N'Saïdou'), (12, N'Christine'), (13, N'Abdou'), (14, N'Esther'),
                  (15, N'Hamidou'), (16, N'Pauline'), (17, N'Issa'), (18, N'Ramatou'), (19, N'Joseph')) AS pr (i, prenom)
       ON pr.i = (n.k / 20) % 20
-    WHERE n.k <= 50000;
+    WHERE n.k <= 50000
+    ORDER BY n.k;
 
     /* -----------------------------------------------------------------
        6. Billets : sièges 1 à n (n = places x remplissage) ; classe du
@@ -297,7 +300,8 @@ BEGIN
     JOIN ref.TARIF_LIGNE AS t
       ON t.id_ligne = d.id_ligne AND t.classe = b.classe
      AND t.date_debut <= CAST(d.depart AS DATE)
-     AND (t.date_fin IS NULL OR t.date_fin >= CAST(d.depart AS DATE));
+     AND (t.date_fin IS NULL OR t.date_fin >= CAST(d.depart AS DATE))
+    ORDER BY d.depart, d.id_depart, s.k;
 
     /* Encaissements des billets : vente, puis remboursement des annulés
        Guichet : espèces 8 fois sur 10, sinon mobile money ;
@@ -315,7 +319,8 @@ BEGIN
     FROM ops.BILLET AS b
     JOIN (VALUES ('VENTE_BILLET'), ('REMBOURSEMENT')) AS o (type_operation)
       ON o.type_operation = 'VENTE_BILLET' OR (b.statut = 'ANNULE' AND b.montant_rembourse > 0)
-    WHERE b.prix > 0;
+    WHERE b.prix > 0
+    ORDER BY b.id_billet, o.type_operation DESC;
 
     /* -----------------------------------------------------------------
        7. Colis : 4 à 12 par départ reliant deux agences, de l'agence du
@@ -364,7 +369,8 @@ BEGIN
                              WHEN w.retrait < @fin_dt THEN 'RETIRE'
                              ELSE 'ARRIVE' END AS statut,
                         w.retrait) AS st
-    WHERE d.agence_dep IS NOT NULL AND d.agence_arr IS NOT NULL AND d.est_suppl = 0;
+    WHERE d.agence_dep IS NOT NULL AND d.agence_arr IS NOT NULL AND d.est_suppl = 0
+    ORDER BY d.depart, d.id_depart, s.k;
 
     SET @max_colis = (SELECT COUNT(*) FROM ops.COLIS);
     SET @sql = CONCAT(N'ALTER SEQUENCE metier.seq_num_colis RESTART WITH ', @max_colis + 1, N';');
@@ -379,7 +385,8 @@ BEGIN
     UNION ALL
     SELECT c.id_agence_retrait, 'MAGASINAGE', c.frais_magasinage, 'ESPECES', c.id_colis, c.date_retrait, N'jeu_essai'
     FROM ops.COLIS AS c
-    WHERE c.frais_magasinage > 0;
+    WHERE c.frais_magasinage > 0
+    ORDER BY 6, 2;                  -- par date, puis colis avant magasinage
 
     /* -----------------------------------------------------------------
        8. Manifestes (RG12) : remplissage = billets non annulés / places
@@ -425,7 +432,8 @@ BEGIN
           FROM ops.ENCAISSEMENT AS e
           JOIN ref.AGENCE AS a ON a.id_agence = e.id_agence
           WHERE e.mode_paiement = 'ESPECES' AND e.date_encaissement < @fin_dt
-          GROUP BY e.id_agence, a.code_agence, CAST(e.date_encaissement AS DATE)) AS j;
+          GROUP BY e.id_agence, a.code_agence, CAST(e.date_encaissement AS DATE)) AS j
+    ORDER BY j.jour, j.id_agence;
 
     UPDATE e
     SET e.id_arrete = a.id_arrete
